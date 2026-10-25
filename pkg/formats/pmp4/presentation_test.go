@@ -1478,6 +1478,16 @@ func restoreGetPayloads(p *pmp4.Presentation, getPayloads []func() ([]byte, erro
 	}
 }
 
+type readCounter struct {
+	io.ReadSeeker
+	reads int
+}
+
+func (r *readCounter) Read(p []byte) (int, error) {
+	r.reads++
+	return r.ReadSeeker.Read(p)
+}
+
 func TestPresentationUnmarshal(t *testing.T) {
 	for _, ca := range casesPresentation {
 		t.Run(ca.name, func(t *testing.T) {
@@ -3124,6 +3134,46 @@ func TestPresentationUnmarshalSampleBeyondEOF(t *testing.T) {
 	var p pmp4.Presentation
 	err := p.Unmarshal(bytes.NewReader(data))
 	require.EqualError(t, err, "invalid sample size")
+}
+
+func TestPresentationUnmarshalBufferedReads(t *testing.T) {
+	// The sample tables span multiple buffer fills.
+	const sampleCount = 20000
+	src := pmp4.Presentation{
+		Tracks: []*pmp4.Track{{
+			ID:        1,
+			TimeScale: 90000,
+			Codec:     casesPresentation[0].dec.Tracks[0].Codec,
+		}},
+	}
+
+	for i := range sampleCount {
+		payload := binary.BigEndian.AppendUint16(nil, uint16(i))
+		src.Tracks[0].Samples = append(src.Tracks[0].Samples, &pmp4.Sample{
+			Duration:        3000,
+			IsNonSyncSample: i%30 != 0,
+			PayloadSize:     uint32(len(payload)),
+			GetPayload: func() ([]byte, error) {
+				return payload, nil
+			},
+		})
+	}
+
+	var buf bytes.Buffer
+	err := src.Marshal(&buf)
+	require.NoError(t, err)
+
+	r := &readCounter{ReadSeeker: bytes.NewReader(buf.Bytes())}
+
+	var p pmp4.Presentation
+	err = p.Unmarshal(r)
+	require.NoError(t, err)
+	require.Len(t, p.Tracks[0].Samples, sampleCount)
+	require.Less(t, r.reads, 100)
+
+	pl, err := p.Tracks[0].Samples[sampleCount-1].GetPayload()
+	require.NoError(t, err)
+	require.Equal(t, binary.BigEndian.AppendUint16(nil, sampleCount-1), pl)
 }
 
 func TestPresentationMarshal(t *testing.T) {
