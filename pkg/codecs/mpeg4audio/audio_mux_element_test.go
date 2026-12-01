@@ -192,6 +192,11 @@ func FuzzAudioMuxElementUnmarshal(f *testing.F) {
 			return
 		}
 
+		require.NotEmpty(t, dec.Payloads)
+		require.NotEmpty(t, dec.Payloads[0])
+		require.NotEmpty(t, dec.Payloads[0][0])
+		require.NotEmpty(t, dec.Payloads[0][0][0])
+
 		_, err = dec.Marshal()
 		require.NoError(t, err)
 	})
