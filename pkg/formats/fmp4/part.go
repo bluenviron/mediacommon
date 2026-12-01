@@ -16,6 +16,9 @@ const (
 	trunFlagSampleCompositionTimeOffsetPresentOrV1 = 0x800
 
 	sampleFlagIsNonSyncSample = 1 << 16
+
+	// data_offset follows the box header (8 bytes), version and flags (4 bytes), and sample_count (4 bytes).
+	trunDataOffsetFieldPosition = 8 + 4 + 4
 )
 
 // Part is a fMP4 part.
@@ -101,8 +104,7 @@ func (p Part) Marshal(w io.WriteSeeker) error {
 	for i := range p.Tracks {
 		truns[i].DataOffset = int32(dataOffsets[i] + mdatOffset - moofOffset + 8)
 
-		// data_offset follows the box header, the version and flags, and sample_count.
-		err = mw.RewriteUint32(trunOffsets[i]+16, uint32(truns[i].DataOffset))
+		err = mw.RewriteUint32(trunOffsets[i]+trunDataOffsetFieldPosition, uint32(truns[i].DataOffset))
 		if err != nil {
 			return err
 		}
