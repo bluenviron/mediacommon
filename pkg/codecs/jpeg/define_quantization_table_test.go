@@ -74,9 +74,19 @@ func FuzzDefineQuantizationTableUnmarshal(f *testing.F) {
 	for _, ca := range casesDefineQuantizationTable {
 		f.Add(ca.enc)
 	}
+	f.Add([]byte{})
 
-	f.Fuzz(func(_ *testing.T, b []byte) {
+	f.Fuzz(func(t *testing.T, b []byte) {
 		var h jpeg.DefineQuantizationTable
-		h.Unmarshal(b) //nolint:errcheck
+		err := h.Unmarshal(b)
+		if err != nil {
+			return
+		}
+
+		require.NotEmpty(t, h.Tables)
+
+		for _, table := range h.Tables {
+			require.NotEmpty(t, table.Data)
+		}
 	})
 }
