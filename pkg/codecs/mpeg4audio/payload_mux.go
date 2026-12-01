@@ -1,6 +1,8 @@
 package mpeg4audio
 
 import (
+	"fmt"
+
 	"github.com/bluenviron/mediacommon/v2/pkg/bits"
 )
 
@@ -24,6 +26,10 @@ func (m *payloadMux) unmarshalBits(buf []byte, pos *int, li *payloadLengthInfo) 
 			payloadLength, err := li.payloadLength(prog, lay)
 			if err != nil {
 				return err
+			}
+
+			if payloadLength == 0 {
+				return fmt.Errorf("empty payloads are not supported")
 			}
 
 			payload := make([]byte, payloadLength)
