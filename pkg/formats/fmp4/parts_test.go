@@ -396,3 +396,26 @@ func BenchmarkPartsMarshal(b *testing.B) {
 		parts.Marshal(&buf) //nolint:errcheck
 	}
 }
+
+func BenchmarkPartsMarshalLargePayloads(b *testing.B) {
+	parts := fmp4.Parts{{
+		Tracks: []*fmp4.PartTrack{{
+			ID:      1,
+			Samples: make([]*fmp4.Sample, 100),
+		}},
+	}}
+
+	for i := range parts[0].Tracks[0].Samples {
+		parts[0].Tracks[0].Samples[i] = &fmp4.Sample{
+			Duration: 90000,
+			Payload:  bytes.Repeat([]byte{1}, 64*1024),
+		}
+	}
+
+	b.ReportAllocs()
+
+	for b.Loop() {
+		var buf seekablebuffer.Buffer
+		parts.Marshal(&buf) //nolint:errcheck
+	}
+}
