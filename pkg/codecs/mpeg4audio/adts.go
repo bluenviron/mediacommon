@@ -21,6 +21,7 @@ type ADTSPacket struct {
 	// Deprecated: replaced by ChannelConfig
 	ChannelCount int
 
+	// guaranteed to contain at least 1 byte.
 	AU []byte
 }
 

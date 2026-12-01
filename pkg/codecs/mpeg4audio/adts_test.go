@@ -293,6 +293,10 @@ func FuzzADTSUnmarshal(f *testing.F) {
 
 		require.NotEmpty(t, pkts)
 
+		for _, pkt := range pkts {
+			require.NotEmpty(t, pkt.AU)
+		}
+
 		_, err = pkts.Marshal()
 		require.NoError(t, err)
 	})
