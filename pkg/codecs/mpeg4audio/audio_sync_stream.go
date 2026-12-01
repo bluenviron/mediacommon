@@ -5,6 +5,7 @@ import "fmt"
 // AudioSyncStream is an AudioSyncStream.
 // Specification: ISO 14496-3, Table 1.36
 type AudioSyncStream struct {
+	// guaranteed to contain at least 1 byte.
 	AudioMuxElements [][]byte
 }
 
@@ -21,6 +22,10 @@ func (s *AudioSyncStream) Unmarshal(buf []byte) error {
 		}
 
 		le := (uint16(buf[1])<<8 | uint16(buf[2])) & 0b1111111111111
+
+		if le == 0 {
+			return fmt.Errorf("empty frames are not supported")
+		}
 
 		if len(buf) < (3 + int(le)) {
 			return fmt.Errorf("buffer is too short")

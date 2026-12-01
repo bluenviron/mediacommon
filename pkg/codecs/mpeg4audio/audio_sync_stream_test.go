@@ -53,12 +53,19 @@ func FuzzAudioSyncStreamUnmarshal(f *testing.F) {
 	for _, ca := range casesAudioSyncStream {
 		f.Add(ca.enc)
 	}
+	f.Add([]byte{0x56, 0xe0, 0x00})
 
 	f.Fuzz(func(t *testing.T, b []byte) {
 		var dec mpeg4audio.AudioSyncStream
 		err := dec.Unmarshal(b)
 		if err != nil {
 			return
+		}
+
+		require.NotEmpty(t, dec.AudioMuxElements)
+
+		for _, el := range dec.AudioMuxElements {
+			require.NotEmpty(t, el)
 		}
 
 		_, err = dec.Marshal()
