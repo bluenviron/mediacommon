@@ -8,16 +8,23 @@ import (
 type QuantizationTable struct {
 	ID        uint8
 	Precision uint8
-	Data      []byte
+
+	// guaranteed to contain at least 1 byte.
+	Data []byte
 }
 
 // DefineQuantizationTable is a DQT marker.
 type DefineQuantizationTable struct {
+	// guaranteed to contain at least 1 table.
 	Tables []QuantizationTable
 }
 
 // Unmarshal decodes the marker.
 func (m *DefineQuantizationTable) Unmarshal(buf []byte) error {
+	if len(buf) == 0 {
+		return fmt.Errorf("no tables")
+	}
+
 	for len(buf) != 0 {
 		id := buf[0] & 0x0F
 		precision := buf[0] >> 4
