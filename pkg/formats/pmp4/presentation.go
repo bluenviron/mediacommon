@@ -254,7 +254,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			for _, number := range stss.SampleNumber {
-				if int(number-1) >= len(curTrack.Samples) {
+				if number == 0 || uint64(number) > uint64(len(curTrack.Samples)) {
 					return nil, fmt.Errorf("invalid stss")
 				}
 				curTrack.Samples[number-1].IsNonSyncSample = false
