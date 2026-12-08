@@ -12,6 +12,17 @@ const (
 	maxSamplesPerTrun = 120 * 160 // 120fps * 60 seconds
 )
 
+func readTrunSampleCount(rawBox []byte, headerSize int) (uint32, bool) {
+	offset := headerSize + 4 // skip version and flags
+	if len(rawBox) < offset+4 {
+		return 0, false
+	}
+	return uint32(rawBox[offset])<<24 |
+		uint32(rawBox[offset+1])<<16 |
+		uint32(rawBox[offset+2])<<8 |
+		uint32(rawBox[offset+3]), true
+}
+
 // Parts is a sequence of fMP4 parts.
 type Parts []*Part
 
@@ -112,11 +123,9 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 
 				// prevent RAM exhaustion due to unlimited Trun unmarshaling
 				rawBox := byts[h.BoxInfo.Offset:]
-				if len(rawBox) >= 16 {
-					sampleCount := uint32(rawBox[12])<<24 | uint32(rawBox[13])<<16 | uint32(rawBox[14])<<8 | uint32(rawBox[15])
-					if sampleCount > maxSamplesPerTrun {
-						return nil, fmt.Errorf("sample count (%d) exceeds maximum (%d)", sampleCount, maxSamplesPerTrun)
-					}
+				if sampleCount, ok := readTrunSampleCount(rawBox, int(h.BoxInfo.HeaderSize)); ok &&
+					sampleCount > maxSamplesPerTrun {
+					return nil, fmt.Errorf("sample count (%d) exceeds maximum (%d)", sampleCount, maxSamplesPerTrun)
 				}
 
 				box, _, err := h.ReadPayload()
