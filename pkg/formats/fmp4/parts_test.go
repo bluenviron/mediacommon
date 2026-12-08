@@ -2,6 +2,7 @@ package fmp4_test
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -388,9 +389,89 @@ func TestPartsUnmarshalTrunTooManySamples(t *testing.T) {
 
 			var parts fmp4.Parts
 			err := parts.Unmarshal(enc)
-			require.EqualError(t, err, "sample count (100000) exceeds maximum (19200)")
+			require.EqualError(t, err, "sample count (100000) exceeds maximum (28800)")
 		})
 	}
+}
+
+func TestInitUnmarshalTooManyTracks(t *testing.T) {
+	var init fmp4.Init
+	for i := range 65 {
+		init.Tracks = append(init.Tracks, &fmp4.InitTrack{
+			ID:        i + 1,
+			TimeScale: 90000,
+			Codec:     testVideoTrack,
+		})
+	}
+
+	var buf seekablebuffer.Buffer
+	err := init.Marshal(&buf)
+	require.NoError(t, err)
+
+	var dec fmp4.Init
+	err = dec.Unmarshal(bytes.NewReader(buf.Bytes()))
+	require.EqualError(t, err, "too many tracks")
+}
+
+func TestPartsUnmarshalTooManyTracks(t *testing.T) {
+	var part fmp4.Part
+	for i := range 65 {
+		part.Tracks = append(part.Tracks, &fmp4.PartTrack{
+			ID: i + 1,
+			Samples: []*fmp4.Sample{{
+				Duration: 30,
+				Payload:  []byte{1},
+			}},
+		})
+	}
+
+	var buf seekablebuffer.Buffer
+	err := fmp4.Parts{&part}.Marshal(&buf)
+	require.NoError(t, err)
+
+	var dec fmp4.Parts
+	err = dec.Unmarshal(buf.Bytes())
+	require.EqualError(t, err, "too many tracks")
+}
+
+func TestPartsUnmarshalTooManySamplesPerPart(t *testing.T) {
+	const mdatSize = 5 * 120 * 60
+
+	header := []byte{
+		// moof
+		0, 0, 0, 168, 'm', 'o', 'o', 'f',
+		// mfhd
+		0, 0, 0, 16, 'm', 'f', 'h', 'd',
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+		// traf
+		0, 0, 0, 144, 't', 'r', 'a', 'f',
+		// tfhd, with default sample size
+		0, 0, 0, 20, 't', 'f', 'h', 'd',
+		0, 0, 0, 0x10,
+		0, 0, 0, 1,
+		0, 0, 0, 1,
+		// tfdt
+		0, 0, 0, 16, 't', 'f', 'd', 't',
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+	}
+
+	trun := []byte{
+		// trun, with data offset pointing to mdat
+		0, 0, 0, 20, 't', 'r', 'u', 'n',
+		0, 0, 0, 1,
+		0, 0, 0x1c, 0x20,
+		0, 0, 0, 176,
+	}
+
+	mdatHeader := []byte{0, 0, 0x8c, 0xa8, 'm', 'd', 'a', 't'}
+
+	enc := slices.Concat(header, slices.Repeat(trun, 5), mdatHeader, make([]byte, mdatSize))
+
+	var dec fmp4.Parts
+	err := dec.Unmarshal(enc)
+	require.EqualError(t, err, "sample count (36000) exceeds maximum (28800)")
 }
 
 func FuzzPartsUnmarshal(f *testing.F) {

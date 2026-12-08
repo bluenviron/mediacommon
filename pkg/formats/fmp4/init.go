@@ -106,6 +106,10 @@ func (i *Init) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
+			if len(i.Tracks) >= maxTracks {
+				return nil, fmt.Errorf("too many tracks")
+			}
+
 			curTrack = &InitTrack{}
 			i.Tracks = append(i.Tracks, curTrack)
 			state = waitingTkhd
