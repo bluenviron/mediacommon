@@ -12,3 +12,8 @@ const (
 	MarkerEndOfImage              = 0xD9
 	MarkerComment                 = 0xFE
 )
+
+const (
+	// MaxImageSize is the maximum size of an image.
+	MaxImageSize = 8 * 1024 * 1024
+)
