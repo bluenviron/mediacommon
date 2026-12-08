@@ -139,6 +139,15 @@ func TestPacketErrors(t *testing.T) {
 
 	_, err := smpte302m.Packet{BitDepth: 24, ChannelCount: 3, Samples: make([]byte, 9)}.Marshal()
 	require.EqualError(t, err, "invalid channel count: 3")
+
+	_, err = smpte302m.Packet{BitDepth: 8, ChannelCount: 2, Samples: make([]byte, 2)}.Marshal()
+	require.EqualError(t, err, "invalid bit depth: 8")
+
+	_, err = smpte302m.Packet{BitDepth: 24, ChannelCount: 2, Samples: make([]byte, 7)}.Marshal()
+	require.EqualError(t, err, "invalid samples size")
+
+	_, err = smpte302m.Packet{BitDepth: 24, ChannelCount: 2, Samples: make([]byte, 6*10000)}.Marshal()
+	require.EqualError(t, err, "packet is too big")
 }
 
 func FuzzPacket(f *testing.F) {
