@@ -44,6 +44,10 @@ func TestReaderMPEG4AudioLATMJoin(t *testing.T) {
 	err := w.Initialize()
 	require.NoError(t, err)
 
+	// not an AudioSyncStream
+	err = w.WriteOpus(track, 0, [][]byte{{1, 2, 3, 4}})
+	require.NoError(t, err)
+
 	for i := range 10 {
 		err = w.WriteMPEG4AudioLATM(track, int64(i)*1920, [][]byte{element(i != 5)})
 		require.NoError(t, err)
@@ -53,4 +57,22 @@ func TestReaderMPEG4AudioLATMJoin(t *testing.T) {
 	err = r.Initialize()
 	require.NoError(t, err)
 	require.IsType(t, &codecs.MPEG4AudioLATM{}, r.Tracks()[0].Codec)
+}
+
+func TestReaderMPEG4AudioLATMMissingConfig(t *testing.T) {
+	track := &mpegts.Track{PID: 256, Codec: &codecs.MPEG4AudioLATM{}}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{track}}
+	err := w.Initialize()
+	require.NoError(t, err)
+
+	for i := range 300 {
+		err = w.WriteMPEG4AudioLATM(track, int64(i)*1920, [][]byte{{0x80, 1, 2, 3}})
+		require.NoError(t, err)
+	}
+
+	r := &mpegts.Reader{R: &buf}
+	err = r.Initialize()
+	require.EqualError(t, err, "unable to decode LATM: no StreamMuxConfig available")
 }
