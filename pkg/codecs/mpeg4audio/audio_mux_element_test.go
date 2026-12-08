@@ -160,6 +160,33 @@ func TestAudioMuxElementMarshal(t *testing.T) {
 	}
 }
 
+func TestAudioMuxElementUnmarshalPayloadLengthTooBig(t *testing.T) {
+	dec := mpeg4audio.AudioMuxElement{
+		StreamMuxConfig: &mpeg4audio.StreamMuxConfig{
+			Programs: []*mpeg4audio.StreamMuxConfigProgram{{
+				Layers: []*mpeg4audio.StreamMuxConfigLayer{{
+					AudioSpecificConfig: &mpeg4audio.AudioSpecificConfig{
+						Type:          2,
+						SampleRate:    48000,
+						ChannelConfig: 1,
+						ChannelCount:  1,
+					},
+					LatmBufferFullness: 255,
+				}},
+			}},
+		},
+	}
+
+	buf := make([]byte, 1500)
+	for i := range buf {
+		buf[i] = 0xFF
+	}
+	buf[len(buf)-1] = 0
+
+	err := dec.Unmarshal(buf)
+	require.EqualError(t, err, "not enough bits")
+}
+
 func FuzzAudioMuxElementUnmarshal(f *testing.F) {
 	for _, ca := range casesAudioMuxElement {
 		f.Add(ca.dec.MuxConfigPresent, ca.enc)
