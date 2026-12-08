@@ -97,6 +97,46 @@ func TestDTSExtractorCorrupted(t *testing.T) {
 	require.Equal(t, false, ok)
 }
 
+func TestDTSExtractorMPEG1(t *testing.T) {
+	// no picture_coding_extension
+	mpeg1 := func(typ byte) []byte {
+		return []byte{
+			0, 0, 1, 0x00, 0, typ << 3, 0xff, 0xf8,
+			0, 0, 1, 0xB2, 1, 2, 3, 4, // user data
+			0, 0, 1, 0x01, 0x11, 0x22, 0x33, 0x44, // slice
+		}
+	}
+
+	var e mpeg1video.DTSExtractor
+
+	for _, au := range []struct {
+		data []byte
+		pts  int64
+		dts  int64
+	}{
+		{mpeg1(1), 90000, 90000},
+		{mpeg1(2), 97200, 90001},
+		{mpeg1(3), 93600, 93600},
+		{mpeg1(2)[:8], 100800, 97200}, // no slices
+	} {
+		dts, ok := e.Extract(au.data, au.pts)
+		require.Equal(t, true, ok)
+		require.Equal(t, au.dts, dts)
+	}
+}
+
+func TestDTSExtractorPTSInThePast(t *testing.T) {
+	var e mpeg1video.DTSExtractor
+
+	for i := range 3 {
+		_, ok := e.Extract(pic(i, 2, 3), 90000+int64(i)*3600)
+		require.Equal(t, true, ok)
+	}
+
+	_, ok := e.Extract(pic(3, 3, 3), 1000)
+	require.Equal(t, false, ok)
+}
+
 func FuzzDTSExtractor(f *testing.F) {
 	f.Add(pic(0, 1, 3), pic(1, 3, 1))
 	f.Fuzz(func(_ *testing.T, a []byte, b []byte) {
