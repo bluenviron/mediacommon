@@ -1,4 +1,3 @@
-// Package pmp4 contains a MP4 presentation reader and writer.
 package pmp4
 
 import (
@@ -16,8 +15,6 @@ import (
 
 const (
 	globalTimescale = 1000
-	maxSamples      = 30 * 60 * 60 * 48 // 30 fps @ 2 days
-	maxChunks       = maxSamples
 )
 
 func durationMp4ToGo(v int64, timeScale uint32) time.Duration {
@@ -44,6 +41,14 @@ func readerSize(r io.Seeker) (uint64, error) {
 	}
 
 	return uint64(size), nil
+}
+
+func totalSamples(tracks []*Track) int {
+	n := 0
+	for _, t := range tracks {
+		n += len(t.Samples)
+	}
+	return n
 }
 
 // Presentation is timed sequence of video/audio samples.
@@ -136,6 +141,10 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 		case "trak":
 			if state != waitingTrak && (state != waitingSampleProps || !stcoReceived) {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
+			}
+
+			if len(p.Tracks) >= maxTracks {
+				return nil, fmt.Errorf("too many tracks")
 			}
 
 			curTrack = &Track{}
@@ -232,8 +241,11 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 			stts := box.(*amp4.Stts)
 
+			total := uint64(totalSamples(p.Tracks))
+
 			for _, entry := range stts.Entries {
-				if (len(curTrack.Samples) + int(entry.SampleCount)) > maxSamples {
+				total += uint64(entry.SampleCount)
+				if total > maxSamples {
 					return nil, fmt.Errorf("max samples reached")
 				}
 
@@ -338,7 +350,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 						chunkCount = uint32(remaining / int(entry.SamplesPerChunk))
 					}
 
-					if (len(curChunks) + int(chunkCount)) > maxChunks {
+					if (uint64(len(curChunks)) + uint64(chunkCount)) > uint64(len(curTrack.Samples)) {
 						return nil, fmt.Errorf("invalid stsc")
 					}
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"runtime"
 	"testing"
 
 	amp4 "github.com/abema/go-mp4"
@@ -3099,6 +3100,103 @@ func TestPresentationUnmarshalZeroAudioSampleEntryRate(t *testing.T) {
 			require.Equal(t, 96000, decoded.Tracks[0].Codec.(*codecs.MPEG4Audio).Config.SampleRate)
 		})
 	}
+}
+
+func TestPresentationUnmarshalSttsHugeEntryCount(t *testing.T) {
+	var buf bytes.Buffer
+	err := casesPresentation[0].dec.Marshal(&buf)
+	require.NoError(t, err)
+	enc := buf.Bytes()
+
+	pos := bytes.Index(enc, []byte("stts"))
+	require.NotEqual(t, -1, pos)
+	countPos := pos + 8
+	enc[countPos] = 0xff
+	enc[countPos+1] = 0xff
+	enc[countPos+2] = 0xff
+	enc[countPos+3] = 0xff
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+
+	var p pmp4.Presentation
+	err = p.Unmarshal(bytes.NewReader(enc))
+
+	runtime.ReadMemStats(&after)
+	t.Logf("err=%v allocated=%d bytes", err, after.TotalAlloc-before.TotalAlloc)
+
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(10*1024*1024))
+}
+
+func newSingleSampleTrack(id int) *pmp4.Track {
+	src := casesPresentation[0].dec.Tracks[1]
+	return &pmp4.Track{
+		ID:        id,
+		TimeScale: src.TimeScale,
+		Codec:     src.Codec,
+		Samples: []*pmp4.Sample{{
+			Duration:    90000,
+			PayloadSize: 2,
+			GetPayload: func() ([]byte, error) {
+				return []byte{1, 2}, nil
+			},
+		}},
+	}
+}
+
+func claimSampleCount(enc []byte, from int, count uint32) int {
+	countBytes := []byte{byte(count >> 24), byte(count >> 16), byte(count >> 8), byte(count)}
+
+	pos := from + bytes.Index(enc[from:], []byte("stts"))
+	copy(enc[pos+12:], countBytes)
+
+	pos = from + bytes.Index(enc[from:], []byte("ctts"))
+	copy(enc[pos+12:], countBytes)
+
+	pos = from + bytes.Index(enc[from:], []byte("stsc"))
+	copy(enc[pos+16:], countBytes)
+
+	pos = from + bytes.Index(enc[from:], []byte("stsz"))
+	copy(enc[pos+8:], []byte{0, 0, 0, 2})
+	copy(enc[pos+12:], countBytes)
+
+	return pos + 4
+}
+
+func TestPresentationUnmarshalTooManyTracks(t *testing.T) {
+	var p pmp4.Presentation
+	for i := range 65 {
+		p.Tracks = append(p.Tracks, newSingleSampleTrack(i+1))
+	}
+
+	var buf bytes.Buffer
+	err := p.Marshal(&buf)
+	require.NoError(t, err)
+
+	var dec pmp4.Presentation
+	err = dec.Unmarshal(bytes.NewReader(buf.Bytes()))
+	require.EqualError(t, err, "too many tracks")
+}
+
+func TestPresentationUnmarshalTooManySamplesAcrossTracks(t *testing.T) {
+	p := pmp4.Presentation{
+		Tracks: []*pmp4.Track{newSingleSampleTrack(1), newSingleSampleTrack(2)},
+	}
+
+	var buf bytes.Buffer
+	err := p.Marshal(&buf)
+	require.NoError(t, err)
+	enc := buf.Bytes()
+
+	const maxSamples = 30 * 60 * 60 * 48
+
+	next := claimSampleCount(enc, 0, 1)
+	claimSampleCount(enc, next, maxSamples)
+
+	var dec pmp4.Presentation
+	err = dec.Unmarshal(bytes.NewReader(enc))
+	require.EqualError(t, err, "max samples reached")
 }
 
 func FuzzPresentationUnmarshal(f *testing.F) {

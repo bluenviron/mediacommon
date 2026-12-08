@@ -8,10 +8,6 @@ import (
 	amp4 "github.com/abema/go-mp4"
 )
 
-const (
-	maxSamplesPerTrun = 120 * 160 // 120fps * 60 seconds
-)
-
 func readTrunSampleCount(rawBox []byte, headerSize int) (uint32, bool) {
 	offset := headerSize + 4 // skip version and flags
 	if len(rawBox) < offset+4 {
@@ -43,6 +39,7 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 	var curTrack *PartTrack
 	var tfdt *amp4.Tfdt
 	var tfhd *amp4.Tfhd
+	var partSamples uint64
 
 	_, err := amp4.ReadBoxStructure(bytes.NewReader(byts), func(h *amp4.ReadHandle) (any, error) {
 		if h.BoxInfo.IsSupportedType() {
@@ -53,6 +50,7 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 				}
 
 				curPart = &Part{}
+				partSamples = 0
 				*ps = append(*ps, curPart)
 				moofOffset = h.BoxInfo.Offset
 				state = waitingMfhd
@@ -81,6 +79,10 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 					if tfdt == nil || tfhd == nil {
 						return nil, fmt.Errorf("parse error")
 					}
+				}
+
+				if len(curPart.Tracks) >= maxTracks {
+					return nil, fmt.Errorf("too many tracks")
 				}
 
 				curTrack = &PartTrack{}
@@ -123,9 +125,14 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 
 				// prevent RAM exhaustion due to unlimited Trun unmarshaling
 				rawBox := byts[h.BoxInfo.Offset:]
-				if sampleCount, ok := readTrunSampleCount(rawBox, int(h.BoxInfo.HeaderSize)); ok &&
-					sampleCount > maxSamplesPerTrun {
-					return nil, fmt.Errorf("sample count (%d) exceeds maximum (%d)", sampleCount, maxSamplesPerTrun)
+				sampleCount, ok := readTrunSampleCount(rawBox, int(h.BoxInfo.HeaderSize))
+				if !ok {
+					return nil, fmt.Errorf("invalid trun box")
+				}
+
+				if partSamples+uint64(sampleCount) > maxSamplesPerPart {
+					return nil, fmt.Errorf("sample count (%d) exceeds maximum (%d)",
+						partSamples+uint64(sampleCount), maxSamplesPerPart)
 				}
 
 				box, _, err := h.ReadPayload()
@@ -133,6 +140,7 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 					return nil, err
 				}
 				trun := box.(*amp4.Trun)
+				partSamples += uint64(len(trun.Entries))
 
 				if len(trun.Entries) != 0 {
 					trunFlags := uint16(trun.Flags[1])<<8 | uint16(trun.Flags[2])
