@@ -96,13 +96,9 @@ func findMPEG4AudioConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.AudioSpec
 }
 
 // the configuration is not sent with every frame and the stream might have been joined in the middle of a frame,
-// therefore undecodable data is skipped, up to this number of consecutive PES packets.
-const maxLATMConfigAttempts = 250
-
+// therefore undecodable data is skipped.
 func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.StreamMuxConfig, error) {
-	var lastErr error
-
-	for attempts := 0; attempts < maxLATMConfigAttempts; {
+	for {
 		data, err := dem.nextData()
 		if err != nil {
 			return nil, err
@@ -112,12 +108,9 @@ func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.Strea
 			continue
 		}
 
-		attempts++
-
 		var stream mpeg4audio.AudioSyncStream
 		err = stream.Unmarshal(data.PES.Data)
 		if err != nil {
-			lastErr = err
 			continue
 		}
 
@@ -126,7 +119,6 @@ func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.Strea
 			ame.MuxConfigPresent = true
 			err = ame.Unmarshal(element)
 			if err != nil {
-				lastErr = err
 				continue
 			}
 
@@ -135,8 +127,6 @@ func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.Strea
 			}
 		}
 	}
-
-	return nil, fmt.Errorf("unable to decode LATM: %w", lastErr)
 }
 
 func findAC3Parameters(dem *robustDemuxer, pid uint16) (int, int, error) {
