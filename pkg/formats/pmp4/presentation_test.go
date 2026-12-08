@@ -3121,3 +3121,26 @@ func FuzzPresentationUnmarshal(f *testing.F) {
 		require.NoError(t, err)
 	})
 }
+
+func TestPresentationUnmarshalInvalidStss(t *testing.T) {
+	for _, ca := range []struct {
+		name   string
+		number []byte
+	}{
+		{"zero", []byte{0x00, 0x00, 0x00, 0x00}},
+		{"out of range", []byte{0x00, 0x00, 0x00, 0x04}},
+		{"max", []byte{0xff, 0xff, 0xff, 0xff}},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			enc := append([]byte(nil), casesPresentation[0].enc...)
+
+			pos := bytes.Index(enc, []byte("stss"))
+			require.NotEqual(t, -1, pos)
+			copy(enc[pos+12:], ca.number)
+
+			var p pmp4.Presentation
+			err := p.Unmarshal(bytes.NewReader(enc))
+			require.EqualError(t, err, "invalid stss")
+		})
+	}
+}
