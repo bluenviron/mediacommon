@@ -32,6 +32,10 @@ func (m *payloadMux) unmarshalBits(buf []byte, pos *int, li *payloadLengthInfo) 
 				return fmt.Errorf("empty payloads are not supported")
 			}
 
+			if payloadLength > uint64((len(buf)*8-*pos)/8) {
+				return fmt.Errorf("not enough bits")
+			}
+
 			payload := make([]byte, payloadLength)
 
 			for i := range payloadLength {
