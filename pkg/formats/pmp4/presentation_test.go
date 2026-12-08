@@ -2987,6 +2987,21 @@ func TestPresentationGetPayloadSeekError(t *testing.T) {
 	require.EqualError(t, err, "seek error")
 }
 
+func TestPresentationUnmarshalSampleBeyondEOF(t *testing.T) {
+	data := append([]byte(nil), casesPresentation[0].enc...)
+	idx := bytes.Index(data, []byte("stsz"))
+	require.NotEqual(t, -1, idx)
+
+	data[idx+8] = 0xFF
+	data[idx+9] = 0xFF
+	data[idx+10] = 0xFF
+	data[idx+11] = 0xFF
+
+	var p pmp4.Presentation
+	err := p.Unmarshal(bytes.NewReader(data))
+	require.EqualError(t, err, "invalid sample size")
+}
+
 func TestPresentationMarshal(t *testing.T) {
 	for _, ca := range casesPresentation {
 		t.Run(ca.name, func(t *testing.T) {
