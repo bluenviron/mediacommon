@@ -13,6 +13,7 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg1audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/smpte302m"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/codecs"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/substructs"
 	"github.com/bluenviron/mediacommon/v2/pkg/rewindablereader"
@@ -73,6 +74,9 @@ type ReaderOnDataEAC3Func func(pts int64, frame []byte) error
 // ReaderOnDataEAC3Func2 is the prototype of the callback passed to OnDataEAC32.
 // Each frame is an access unit: an independent substream followed by its dependent substreams.
 type ReaderOnDataEAC3Func2 func(pts int64, frames [][]byte) error
+
+// ReaderOnDataSMPTE302MFunc is the prototype of the callback passed to OnDataSMPTE302M.
+type ReaderOnDataSMPTE302MFunc func(pts int64, samples []byte) error
 
 // ReaderOnDataKLVFunc is the prototype of the callback passed to OnDataKLV.
 type ReaderOnDataKLVFunc func(pts int64, data []byte) error
@@ -486,6 +490,33 @@ func (r *Reader) OnDataMPEG4AudioLATM(track *Track, cb ReaderOnDataMPEG4AudioLAT
 		}
 
 		return cb(pts, s.AudioMuxElements)
+	}
+}
+
+// OnDataSMPTE302M sets a callback that is called when data from a SMPTE 302M track is received.
+// Samples are interleaved and big endian. Samples with a bit depth of 20 are stored in 24 bits, left-aligned.
+func (r *Reader) OnDataSMPTE302M(track *Track, cb ReaderOnDataSMPTE302MFunc) {
+	codec := track.Codec.(*codecs.SMPTE302M)
+
+	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
+		if pts != dts {
+			r.onDecodeError(fmt.Errorf("PTS is not equal to DTS"))
+			return nil
+		}
+
+		var pkt smpte302m.Packet
+		err := pkt.Unmarshal(data)
+		if err != nil {
+			r.onDecodeError(err)
+			return nil
+		}
+
+		if pkt.BitDepth != codec.BitDepth || pkt.ChannelCount != codec.ChannelCount {
+			r.onDecodeError(fmt.Errorf("dynamic SMPTE 302M parameters are not supported"))
+			return nil
+		}
+
+		return cb(pts, pkt.Samples)
 	}
 }
 

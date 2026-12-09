@@ -13,6 +13,7 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg1audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4video"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/smpte302m"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/codecs"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/substructs"
 )
@@ -378,6 +379,32 @@ func (w *Writer) WriteEAC32(
 	frames [][]byte,
 ) error {
 	return w.writeAudio(track, pts, bytes.Join(frames, nil))
+}
+
+// WriteSMPTE302M writes SMPTE 302M samples.
+// Samples are interleaved and big endian. Samples with a bit depth of 20 are stored in 24 bits, left-aligned.
+func (w *Writer) WriteSMPTE302M(
+	track *Track,
+	pts int64,
+	samples []byte,
+) error {
+	codec := track.Codec.(*codecs.SMPTE302M)
+
+	pkt := smpte302m.Packet{
+		BitDepth:     codec.BitDepth,
+		ChannelCount: codec.ChannelCount,
+		Samples:      samples,
+		BlockPos:     track.smpte302mBlockPos,
+	}
+
+	enc, err := pkt.Marshal()
+	if err != nil {
+		return err
+	}
+
+	track.smpte302mBlockPos = (track.smpte302mBlockPos + pkt.FrameCount()) % smpte302m.BlockSize
+
+	return w.writeData(track, true, pts, streamIDPrivate, enc)
 }
 
 // WriteKLV writes a KLV unit.
