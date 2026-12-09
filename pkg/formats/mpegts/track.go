@@ -95,8 +95,8 @@ func findMPEG4AudioConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.AudioSpec
 	}
 }
 
-// the configuration is not sent with every frame and the stream might have been joined in the middle of a frame,
-// therefore undecodable data is skipped.
+// the configuration is not sent with every element and the stream might have been joined between two of them,
+// therefore elements without a configuration are skipped.
 func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.StreamMuxConfig, error) {
 	for {
 		data, err := dem.nextData()
@@ -111,7 +111,7 @@ func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.Strea
 		var stream mpeg4audio.AudioSyncStream
 		err = stream.Unmarshal(data.PES.Data)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("unable to decode LATM: %w", err)
 		}
 
 		for _, element := range stream.AudioMuxElements {
@@ -119,7 +119,10 @@ func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.Strea
 			ame.MuxConfigPresent = true
 			err = ame.Unmarshal(element)
 			if err != nil {
-				continue
+				if err.Error() == "no StreamMuxConfig available" {
+					continue
+				}
+				return nil, fmt.Errorf("unable to decode LATM: %w", err)
 			}
 
 			if !ame.UseSameStreamMux {

@@ -3511,10 +3511,6 @@ func TestReaderMPEG4AudioLATMJoin(t *testing.T) {
 	err := w.Initialize()
 	require.NoError(t, err)
 
-	// not an AudioSyncStream
-	err = w.WriteOpus(track, 0, [][]byte{{1, 2, 3, 4}})
-	require.NoError(t, err)
-
 	for i := range 10 {
 		err = w.WriteMPEG4AudioLATM(track, int64(i)*1920, [][]byte{element(i != 5)})
 		require.NoError(t, err)
