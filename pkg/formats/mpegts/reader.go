@@ -80,6 +80,21 @@ type ReaderOnDataKLVFunc func(pts int64, data []byte) error
 // ReaderOnDataDVBSubtitleFunc is the prototype of the callback passed to OnDataDVBSubtitle.
 type ReaderOnDataDVBSubtitleFunc func(pts int64, data []byte) error
 
+func latmSampleRate(track *Track) int64 {
+	conf := track.Codec.(*codecs.MPEG4AudioLATM).StreamMuxConfig
+	return int64(conf.Programs[0].Layers[0].AudioSpecificConfig.SampleRate)
+}
+
+func countLATMElementsWithoutConfig(els [][]byte) int {
+	for i, el := range els {
+		useSameStreamMux := el[0]&0x80 != 0
+		if !useSameStreamMux {
+			return i
+		}
+	}
+	return len(els)
+}
+
 func findPMT(dem *robustDemuxer) (*astits.PMTData, error) {
 	for {
 		data, err := dem.nextData()
@@ -471,7 +486,10 @@ func (r *Reader) OnDataMPEG4Audio(track *Track, cb ReaderOnDataMPEG4AudioFunc) {
 }
 
 // OnDataMPEG4AudioLATM sets a callback that is called when data from an MPEG-4 Audio LATM track is received.
+// Elements that precede the first StreamMuxConfig are discarded.
 func (r *Reader) OnDataMPEG4AudioLATM(track *Track, cb ReaderOnDataMPEG4AudioLATMFunc) {
+	confReceived := false
+
 	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
 		if pts != dts {
 			r.onDecodeError(fmt.Errorf("PTS is not equal to DTS"))
@@ -485,7 +503,22 @@ func (r *Reader) OnDataMPEG4AudioLATM(track *Track, cb ReaderOnDataMPEG4AudioLAT
 			return nil
 		}
 
-		return cb(pts, s.AudioMuxElements)
+		els := s.AudioMuxElements
+
+		if !confReceived {
+			discarded := countLATMElementsWithoutConfig(els)
+			if discarded == len(els) {
+				return nil
+			}
+
+			confReceived = true
+			els = els[discarded:]
+			if discarded > 0 {
+				pts += int64(discarded) * mpeg4audio.SamplesPerAccessUnit * 90000 / latmSampleRate(track)
+			}
+		}
+
+		return cb(pts, els)
 	}
 }
 
