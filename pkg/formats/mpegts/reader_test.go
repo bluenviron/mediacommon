@@ -3522,6 +3522,72 @@ func TestReaderMPEG4AudioLATMJoin(t *testing.T) {
 	require.IsType(t, &codecs.MPEG4AudioLATM{}, r.Tracks()[0].Codec)
 }
 
+func TestReaderMPEG4AudioLATMDiscardBeforeConfig(t *testing.T) {
+	conf := mpeg4audio.StreamMuxConfig{
+		Programs: []*mpeg4audio.StreamMuxConfigProgram{{
+			Layers: []*mpeg4audio.StreamMuxConfigLayer{{
+				AudioSpecificConfig: &mpeg4audio.AudioSpecificConfig{
+					Type:          2,
+					SampleRate:    48000,
+					ChannelConfig: 2,
+				},
+				LatmBufferFullness: 255,
+			}},
+		}},
+	}
+
+	element := func(same bool, payload byte) []byte {
+		byts, err := mpeg4audio.AudioMuxElement{
+			MuxConfigPresent: true,
+			UseSameStreamMux: same,
+			StreamMuxConfig:  &conf,
+			Payloads:         [][][][]byte{{{{payload}}}},
+		}.Marshal()
+		require.NoError(t, err)
+		return byts
+	}
+
+	track := &mpegts.Track{PID: 256, Codec: &codecs.MPEG4AudioLATM{StreamMuxConfig: conf}}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{track}}
+	err := w.Initialize()
+	require.NoError(t, err)
+
+	err = w.WriteMPEG4AudioLATM(track, 0, [][]byte{element(true, 0)})
+	require.NoError(t, err)
+
+	err = w.WriteMPEG4AudioLATM(track, 1*1920, [][]byte{element(true, 1), element(true, 2), element(false, 3), element(true, 4)})
+	require.NoError(t, err)
+
+	err = w.WriteMPEG4AudioLATM(track, 5*1920, [][]byte{element(true, 5)})
+	require.NoError(t, err)
+
+	r := &mpegts.Reader{R: &buf}
+	err = r.Initialize()
+	require.NoError(t, err)
+
+	var ptss []int64
+	var els [][]byte
+
+	r.OnDataMPEG4AudioLATM(r.Tracks()[0], func(pts int64, e [][]byte) error {
+		ptss = append(ptss, pts)
+		els = append(els, e...)
+		return nil
+	})
+
+	for {
+		err = r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+	}
+
+	require.Equal(t, []int64{1*1920 + 2*1920, 5 * 1920}, ptss)
+	require.Equal(t, [][]byte{element(false, 3), element(true, 4), element(true, 5)}, els)
+}
+
 func TestReaderMPEG4AudioLATMMissingConfig(t *testing.T) {
 	track := &mpegts.Track{PID: 256, Codec: &codecs.MPEG4AudioLATM{}}
 
