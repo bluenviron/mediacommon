@@ -1,17 +1,17 @@
-package smpte302m_test
+package substructs_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/bluenviron/mediacommon/v2/pkg/codecs/smpte302m"
+	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/substructs"
 )
 
 var cases = []struct {
 	name string
 	enc  []byte
-	dec  smpte302m.Packet
+	dec  substructs.SMPTE302MPacket
 }{
 	{
 		"16 bits, 2 channels",
@@ -19,7 +19,7 @@ var cases = []struct {
 			0x00, 0x0a, 0x00, 0x00, 0x60, 0x84, 0x02, 0x10,
 			0xf0, 0x46, 0xee, 0x0c, 0xf0, 0xf0,
 		},
-		smpte302m.Packet{
+		substructs.SMPTE302MPacket{
 			BitDepth:     16,
 			ChannelCount: 2,
 			Samples: []byte{
@@ -34,7 +34,7 @@ var cases = []struct {
 			0x6f, 0x70, 0xd0, 0xc7, 0x2c, 0x92, 0x0e, 0x4c,
 			0x74, 0xb0,
 		},
-		smpte302m.Packet{
+		substructs.SMPTE302MPacket{
 			BitDepth:     24,
 			ChannelCount: 2,
 			Samples: []byte{
@@ -51,7 +51,7 @@ var cases = []struct {
 			0x9f, 0x10, 0x4e, 0xb1, 0xdb, 0x0c, 0xf5, 0xef,
 			0x20, 0xe0, 0x04, 0x7d, 0x00, 0x99, 0xb5, 0xf0,
 		},
-		smpte302m.Packet{
+		substructs.SMPTE302MPacket{
 			BitDepth:     24,
 			ChannelCount: 4,
 			Samples: []byte{
@@ -67,7 +67,7 @@ var cases = []struct {
 			0x00, 0x0c, 0x00, 0x10, 0xca, 0xa5, 0x70, 0x8d,
 			0xc3, 0x20, 0x6e, 0x20, 0xd0, 0x3b, 0xbd, 0x90,
 		},
-		smpte302m.Packet{
+		substructs.SMPTE302MPacket{
 			BitDepth:     20,
 			ChannelCount: 2,
 			Samples: []byte{
@@ -81,7 +81,7 @@ var cases = []struct {
 func TestPacketUnmarshal(t *testing.T) {
 	for _, ca := range cases {
 		t.Run(ca.name, func(t *testing.T) {
-			var p smpte302m.Packet
+			var p substructs.SMPTE302MPacket
 			err := p.Unmarshal(ca.enc)
 			require.NoError(t, err)
 			require.Equal(t, ca.dec, p)
@@ -108,7 +108,7 @@ func TestPacketMarshalBlockStart(t *testing.T) {
 			size = 2
 		}
 
-		p := smpte302m.Packet{BitDepth: bitDepth, ChannelCount: 2, Samples: make([]byte, size*2*193)}
+		p := substructs.SMPTE302MPacket{BitDepth: bitDepth, ChannelCount: 2, Samples: make([]byte, size*2*193)}
 
 		buf, err := p.Marshal()
 		require.NoError(t, err)
@@ -123,7 +123,7 @@ func TestPacketMarshalBlockStart(t *testing.T) {
 			}
 		}
 
-		var dec smpte302m.Packet
+		var dec substructs.SMPTE302MPacket
 		err = dec.Unmarshal(buf)
 		require.NoError(t, err)
 		require.Equal(t, p, dec)
@@ -131,22 +131,22 @@ func TestPacketMarshalBlockStart(t *testing.T) {
 }
 
 func TestPacketErrors(t *testing.T) {
-	var p smpte302m.Packet
+	var p substructs.SMPTE302MPacket
 	require.EqualError(t, p.Unmarshal([]byte{0, 5}), "buffer is too short")
 	require.EqualError(t, p.Unmarshal([]byte{0, 5, 0, 0, 1}), "buffer is too short")
 	require.EqualError(t, p.Unmarshal([]byte{0, 0, 0, 0}), "invalid size")
 	require.EqualError(t, p.Unmarshal([]byte{0, 0, 0, 0x30}), "invalid bit depth")
 
-	_, err := smpte302m.Packet{BitDepth: 24, ChannelCount: 3, Samples: make([]byte, 9)}.Marshal()
+	_, err := substructs.SMPTE302MPacket{BitDepth: 24, ChannelCount: 3, Samples: make([]byte, 9)}.Marshal()
 	require.EqualError(t, err, "invalid channel count: 3")
 
-	_, err = smpte302m.Packet{BitDepth: 8, ChannelCount: 2, Samples: make([]byte, 2)}.Marshal()
+	_, err = substructs.SMPTE302MPacket{BitDepth: 8, ChannelCount: 2, Samples: make([]byte, 2)}.Marshal()
 	require.EqualError(t, err, "invalid bit depth: 8")
 
-	_, err = smpte302m.Packet{BitDepth: 24, ChannelCount: 2, Samples: make([]byte, 7)}.Marshal()
+	_, err = substructs.SMPTE302MPacket{BitDepth: 24, ChannelCount: 2, Samples: make([]byte, 7)}.Marshal()
 	require.EqualError(t, err, "invalid samples size")
 
-	_, err = smpte302m.Packet{BitDepth: 24, ChannelCount: 2, Samples: make([]byte, 6*10000)}.Marshal()
+	_, err = substructs.SMPTE302MPacket{BitDepth: 24, ChannelCount: 2, Samples: make([]byte, 6*10000)}.Marshal()
 	require.EqualError(t, err, "packet is too big")
 }
 
@@ -156,7 +156,7 @@ func FuzzPacket(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, buf []byte) {
-		var p smpte302m.Packet
+		var p substructs.SMPTE302MPacket
 		err := p.Unmarshal(buf)
 		if err != nil {
 			t.Skip()

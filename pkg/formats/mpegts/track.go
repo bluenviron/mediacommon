@@ -8,7 +8,6 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/ac3"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/eac3"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
-	"github.com/bluenviron/mediacommon/v2/pkg/codecs/smpte302m"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/codecs"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/substructs"
 )
@@ -140,7 +139,7 @@ func findSMPTE302MCodec(dem *robustDemuxer, pid uint16) (*codecs.SMPTE302M, erro
 			continue
 		}
 
-		var pkt smpte302m.Packet
+		var pkt substructs.SMPTE302MPacket
 		err = pkt.Unmarshal(data.PES.Data)
 		if err != nil {
 			return nil, fmt.Errorf("unable to decode SMPTE 302M: %w", err)

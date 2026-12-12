@@ -13,7 +13,6 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg1audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
-	"github.com/bluenviron/mediacommon/v2/pkg/codecs/smpte302m"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/codecs"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/substructs"
 	"github.com/bluenviron/mediacommon/v2/pkg/rewindablereader"
@@ -504,7 +503,7 @@ func (r *Reader) OnDataSMPTE302M(track *Track, cb ReaderOnDataSMPTE302MFunc) {
 			return nil
 		}
 
-		var pkt smpte302m.Packet
+		var pkt substructs.SMPTE302MPacket
 		err := pkt.Unmarshal(data)
 		if err != nil {
 			r.onDecodeError(err)

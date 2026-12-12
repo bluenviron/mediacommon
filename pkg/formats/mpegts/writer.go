@@ -13,7 +13,6 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg1audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4video"
-	"github.com/bluenviron/mediacommon/v2/pkg/codecs/smpte302m"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/codecs"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/substructs"
 )
@@ -390,7 +389,7 @@ func (w *Writer) WriteSMPTE302M(
 ) error {
 	codec := track.Codec.(*codecs.SMPTE302M)
 
-	pkt := smpte302m.Packet{
+	pkt := substructs.SMPTE302MPacket{
 		BitDepth:     codec.BitDepth,
 		ChannelCount: codec.ChannelCount,
 		Samples:      samples,
@@ -402,7 +401,7 @@ func (w *Writer) WriteSMPTE302M(
 		return err
 	}
 
-	track.smpte302mBlockPos = (track.smpte302mBlockPos + pkt.FrameCount()) % smpte302m.BlockSize
+	track.smpte302mBlockPos = (track.smpte302mBlockPos + pkt.FrameCount()) % substructs.SMPTE302MBlockSize
 
 	return w.writeData(track, true, pts, streamIDPrivate, enc)
 }
