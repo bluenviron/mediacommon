@@ -380,6 +380,32 @@ func (w *Writer) WriteEAC32(
 	return w.writeAudio(track, pts, bytes.Join(frames, nil))
 }
 
+// WriteSMPTE302M writes SMPTE 302M samples.
+// Samples are interleaved and big endian. Samples with a bit depth of 20 are stored in 24 bits, left-aligned.
+func (w *Writer) WriteSMPTE302M(
+	track *Track,
+	pts int64,
+	samples []byte,
+) error {
+	codec := track.Codec.(*codecs.SMPTE302M)
+
+	pkt := substructs.SMPTE302MPacket{
+		BitDepth:     codec.BitDepth,
+		ChannelCount: codec.ChannelCount,
+		Samples:      samples,
+		BlockPos:     track.smpte302mBlockPos,
+	}
+
+	enc, err := pkt.Marshal()
+	if err != nil {
+		return err
+	}
+
+	track.smpte302mBlockPos = (track.smpte302mBlockPos + pkt.FrameCount()) % substructs.SMPTE302MBlockSize
+
+	return w.writeData(track, true, pts, streamIDPrivate, enc)
+}
+
 // WriteKLV writes a KLV unit.
 func (w *Writer) WriteKLV(
 	track *Track,

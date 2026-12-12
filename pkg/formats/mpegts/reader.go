@@ -74,6 +74,9 @@ type ReaderOnDataEAC3Func func(pts int64, frame []byte) error
 // Each frame is an access unit: an independent substream followed by its dependent substreams.
 type ReaderOnDataEAC3Func2 func(pts int64, frames [][]byte) error
 
+// ReaderOnDataSMPTE302MFunc is the prototype of the callback passed to OnDataSMPTE302M.
+type ReaderOnDataSMPTE302MFunc func(pts int64, samples []byte) error
+
 // ReaderOnDataKLVFunc is the prototype of the callback passed to OnDataKLV.
 type ReaderOnDataKLVFunc func(pts int64, data []byte) error
 
@@ -516,6 +519,33 @@ func (r *Reader) OnDataMPEG4AudioLATM(track *Track, cb ReaderOnDataMPEG4AudioLAT
 		}
 
 		return cb(pts, els)
+	}
+}
+
+// OnDataSMPTE302M sets a callback that is called when data from a SMPTE 302M track is received.
+// Samples are interleaved and big endian. Samples with a bit depth of 20 are stored in 24 bits, left-aligned.
+func (r *Reader) OnDataSMPTE302M(track *Track, cb ReaderOnDataSMPTE302MFunc) {
+	codec := track.Codec.(*codecs.SMPTE302M)
+
+	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
+		if pts != dts {
+			r.onDecodeError(fmt.Errorf("PTS is not equal to DTS"))
+			return nil
+		}
+
+		var pkt substructs.SMPTE302MPacket
+		err := pkt.Unmarshal(data)
+		if err != nil {
+			r.onDecodeError(err)
+			return nil
+		}
+
+		if pkt.BitDepth != codec.BitDepth || pkt.ChannelCount != codec.ChannelCount {
+			r.onDecodeError(fmt.Errorf("dynamic SMPTE 302M parameters are not supported"))
+			return nil
+		}
+
+		return cb(pts, pkt.Samples)
 	}
 }
 

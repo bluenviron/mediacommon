@@ -14,6 +14,7 @@ import (
 
 const (
 	opusIdentifier = 'O'<<24 | 'p'<<16 | 'u'<<8 | 's'
+	bssdIdentifier = 'B'<<24 | 'S'<<16 | 'S'<<8 | 'D'
 	klvaIdentifier = 'K'<<24 | 'L'<<16 | 'V'<<8 | 'A'
 )
 
@@ -129,6 +130,30 @@ func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.Strea
 				return ame.StreamMuxConfig, nil
 			}
 		}
+	}
+}
+
+func findSMPTE302MCodec(dem *robustDemuxer, pid uint16) (*codecs.SMPTE302M, error) {
+	for {
+		data, err := dem.nextData()
+		if err != nil {
+			return nil, err
+		}
+
+		if data.PES == nil || data.PID != pid {
+			continue
+		}
+
+		var pkt substructs.SMPTE302MPacket
+		err = pkt.Unmarshal(data.PES.Data)
+		if err != nil {
+			return nil, fmt.Errorf("unable to decode SMPTE 302M: %w", err)
+		}
+
+		return &codecs.SMPTE302M{
+			BitDepth:     pkt.BitDepth,
+			ChannelCount: pkt.ChannelCount,
+		}, nil
 	}
 }
 
@@ -327,6 +352,9 @@ func findCodec(dem *robustDemuxer, es *astits.PMTElementaryStream) (codecs.Codec
 					ChannelCount: desc.ChannelCount(), //nolint:staticcheck
 				}, nil
 
+			case bssdIdentifier:
+				return findSMPTE302MCodec(dem, es.ElementaryPID)
+
 			case klvaIdentifier:
 				return &codecs.KLV{
 					Synchronous: false,
@@ -418,8 +446,9 @@ type Track struct {
 	// Codec.
 	Codec codecs.Codec
 
-	isLeading  bool // Writer-only
-	mp3Checked bool // Writer-only
+	isLeading         bool // Writer-only
+	mp3Checked        bool // Writer-only
+	smpte302mBlockPos int  // Writer-only
 }
 
 func (t *Track) unmarshal(dem *robustDemuxer, es *astits.PMTElementaryStream) error {
@@ -510,6 +539,23 @@ func (t Track) marshal() (*astits.PMTElementaryStream, error) {
 						// follow it, starting with channel_config_code.
 						Tag:     0x80,
 						Unknown: &enc,
+					},
+				},
+			},
+		}
+
+	case *codecs.SMPTE302M:
+		es = &astits.PMTElementaryStream{
+			ElementaryPID: t.PID,
+			StreamType:    astits.StreamTypePrivateData,
+			ElementaryStreamDescriptors: []*astits.Descriptor{
+				{
+					// Length must be different than zero.
+					// https://github.com/asticode/go-astits/blob/7c2bf6b71173d24632371faa01f28a9122db6382/descriptor.go#L2146-L2148
+					Length: 1,
+					Tag:    astits.DescriptorTagRegistration,
+					Registration: &astits.DescriptorRegistration{
+						FormatIdentifier: bssdIdentifier,
 					},
 				},
 			},
