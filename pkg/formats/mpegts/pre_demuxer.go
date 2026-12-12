@@ -20,10 +20,11 @@ type preDemuxer struct {
 	R             io.Reader
 	OnDecodeError func(err error)
 
-	buf1    []byte
-	buf1Pos int
-	buf2    []byte
-	buf2Pos int
+	buf1         []byte
+	buf1Pos      int
+	buf2         []byte
+	buf2Pos      int
+	psiSanitizer psiSanitizer
 }
 
 func (r *preDemuxer) initialize() {
@@ -35,6 +36,7 @@ func (r *preDemuxer) initialize() {
 	r.buf1Pos = 0
 	r.buf2 = make([]byte, packetSize)
 	r.buf2Pos = len(r.buf2)
+	r.psiSanitizer.initialize()
 }
 
 func (r *preDemuxer) Read(p []byte) (int, error) {
@@ -77,6 +79,7 @@ func (r *preDemuxer) Read(p []byte) (int, error) {
 				continue
 			}
 
+			r.psiSanitizer.sanitize(r.buf2)
 			break
 		}
 
