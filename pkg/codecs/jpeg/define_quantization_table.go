@@ -1,6 +1,7 @@
 package jpeg //nolint:revive
 
 import (
+	"encoding/binary"
 	"fmt"
 )
 
@@ -57,7 +58,7 @@ func (m DefineQuantizationTable) Marshal(buf []byte) []byte {
 	for _, t := range m.Tables {
 		s += 1 + len(t.Data)
 	}
-	buf = append(buf, []byte{byte(s >> 8), byte(s)}...)
+	buf = binary.BigEndian.AppendUint16(buf, uint16(s))
 
 	for _, t := range m.Tables {
 		buf = append(buf, []byte{t.ID}...)

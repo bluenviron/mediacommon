@@ -1,6 +1,7 @@
 package mpegts
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/asticode/go-astits"
@@ -43,9 +44,7 @@ func adtsWholeFramesLen(buf []byte) int {
 			break
 		}
 
-		frameLen := int(((uint16(buf[pos+3]) & 0x03) << 11) |
-			(uint16(buf[pos+4]) << 3) |
-			((uint16(buf[pos+5]) >> 5) & 0x07))
+		frameLen := int(uint16(buf[pos+3]&0x03)<<11 | binary.BigEndian.Uint16(buf[pos+4:])>>5)
 		if frameLen < 7 {
 			return len(buf)
 		}

@@ -1,6 +1,7 @@
 package h264
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 )
@@ -24,7 +25,7 @@ func (a *AVCC) Unmarshal(buf []byte) error {
 			return fmt.Errorf("invalid length")
 		}
 
-		l := int(uint32(buf[pos])<<24 | uint32(buf[pos+1])<<16 | uint32(buf[pos+2])<<8 | uint32(buf[pos+3]))
+		l := int(binary.BigEndian.Uint32(buf[pos:]))
 		pos += 4
 
 		if l != 0 {
@@ -59,7 +60,7 @@ func (a *AVCC) Unmarshal(buf []byte) error {
 	pos = 0
 
 	for i := 0; i < n; {
-		l := int(uint32(buf[pos])<<24 | uint32(buf[pos+1])<<16 | uint32(buf[pos+2])<<8 | uint32(buf[pos+3]))
+		l := int(binary.BigEndian.Uint32(buf[pos:]))
 		pos += 4
 
 		if l != 0 {
@@ -86,11 +87,7 @@ func (a AVCC) Marshal() ([]byte, error) {
 	pos := 0
 
 	for _, nalu := range a {
-		naluLen := len(nalu)
-		buf[pos] = byte(naluLen >> 24)
-		buf[pos+1] = byte(naluLen >> 16)
-		buf[pos+2] = byte(naluLen >> 8)
-		buf[pos+3] = byte(naluLen)
+		binary.BigEndian.PutUint32(buf[pos:], uint32(len(nalu)))
 		pos += 4
 
 		pos += copy(buf[pos:], nalu)

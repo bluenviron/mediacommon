@@ -2,6 +2,7 @@ package pmp4_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"runtime"
@@ -3146,7 +3147,7 @@ func newSingleSampleTrack(id int) *pmp4.Track {
 }
 
 func claimSampleCount(enc []byte, from int, count uint32) int {
-	countBytes := []byte{byte(count >> 24), byte(count >> 16), byte(count >> 8), byte(count)}
+	countBytes := binary.BigEndian.AppendUint32(nil, count)
 
 	pos := from + bytes.Index(enc[from:], []byte("stts"))
 	copy(enc[pos+12:], countBytes)

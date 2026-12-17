@@ -1,6 +1,7 @@
 package substructs
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/bluenviron/mediacommon/v2/pkg/bits"
@@ -82,8 +83,8 @@ func (h *OpusControlHeader) unmarshal(buf []byte) (int, error) {
 			return 0, err
 		}
 
-		pos += 3 // reserved
-		h.StartTrim = uint16(bits.ReadBitsUnsafe(buf, &pos, 13))
+		h.StartTrim = binary.BigEndian.Uint16(buf[pos/8:]) & 0x1FFF
+		pos += 16
 	}
 
 	if h.EndTrimFlag {
@@ -92,8 +93,8 @@ func (h *OpusControlHeader) unmarshal(buf []byte) (int, error) {
 			return 0, err
 		}
 
-		pos += 3 // reserved
-		h.EndTrim = uint16(bits.ReadBitsUnsafe(buf, &pos, 13))
+		h.EndTrim = binary.BigEndian.Uint16(buf[pos/8:]) & 0x1FFF
+		pos += 16
 	}
 
 	if h.ControlExtensionFlag {
@@ -150,14 +151,12 @@ func (h *OpusControlHeader) marshalTo(buf []byte) (int, error) {
 	pos := 2 + ss
 
 	if h.StartTrimFlag {
-		buf[pos] = uint8(h.StartTrim >> 8)
-		buf[pos+1] = uint8(h.StartTrim)
+		binary.BigEndian.PutUint16(buf[pos:], h.StartTrim)
 		pos += 2
 	}
 
 	if h.EndTrimFlag {
-		buf[pos] = uint8(h.EndTrim >> 8)
-		buf[pos+1] = uint8(h.EndTrim)
+		binary.BigEndian.PutUint16(buf[pos:], h.EndTrim)
 		pos += 2
 	}
 

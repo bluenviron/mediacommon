@@ -1,6 +1,7 @@
 package mpeg1audio
 
 import (
+	"encoding/binary"
 	"fmt"
 )
 
@@ -144,7 +145,7 @@ func (h *FrameHeader) Unmarshal(buf []byte) error {
 		return fmt.Errorf("not enough bytes")
 	}
 
-	syncWord := uint16(buf[0])<<4 | uint16(buf[1])>>4
+	syncWord := binary.BigEndian.Uint16(buf) >> 4
 	if syncWord != 0x0FFF {
 		return fmt.Errorf("sync word not found: %x", syncWord)
 	}

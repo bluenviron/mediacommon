@@ -2,6 +2,7 @@ package fmp4
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
 
@@ -13,10 +14,7 @@ func readTrunSampleCount(rawBox []byte, headerSize int) (uint32, bool) {
 	if len(rawBox) < offset+4 {
 		return 0, false
 	}
-	return uint32(rawBox[offset])<<24 |
-		uint32(rawBox[offset+1])<<16 |
-		uint32(rawBox[offset+2])<<8 |
-		uint32(rawBox[offset+3]), true
+	return binary.BigEndian.Uint32(rawBox[offset:]), true
 }
 
 // Parts is a sequence of fMP4 parts.
@@ -143,7 +141,7 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 				partSamples += uint64(len(trun.Entries))
 
 				if len(trun.Entries) != 0 {
-					trunFlags := uint16(trun.Flags[1])<<8 | uint16(trun.Flags[2])
+					trunFlags := trun.GetFlags()
 					if (trunFlags & trunFlagDataOffsetPreset) == 0 {
 						return nil, fmt.Errorf("unsupported flags")
 					}

@@ -2,6 +2,7 @@
 package mp4
 
 import (
+	"encoding/binary"
 	"io"
 
 	amp4 "github.com/abema/go-mp4"
@@ -76,7 +77,9 @@ func (w *Writer) RewriteUint32(off int, v uint32) error {
 		return err
 	}
 
-	_, err = w.mw.Write([]byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+	var buf [4]byte
+	binary.BigEndian.PutUint32(buf[:], v)
+	_, err = w.mw.Write(buf[:])
 	if err != nil {
 		return err
 	}

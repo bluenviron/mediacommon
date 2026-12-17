@@ -1,6 +1,7 @@
 package mp4
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	amp4 "github.com/abema/go-mp4"
@@ -1085,13 +1086,8 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 		// build METADATA_BLOCK_HEADER: is_last=1, block_type=0 (STREAMINFO), length=len(StreamInfo)
-		blockLen := len(enc)
-		header := []byte{
-			0x80, // is_last=1, block_type=0
-			byte(blockLen >> 16),
-			byte(blockLen >> 8),
-			byte(blockLen),
-		}
+		header := make([]byte, 4)
+		binary.BigEndian.PutUint32(header, 0x80000000|uint32(len(enc))&0xFFFFFF)
 
 		_, err = w.WriteBox(&amp4.DfLa{ // <dfLa/>
 			Blocks: append(header, enc...),

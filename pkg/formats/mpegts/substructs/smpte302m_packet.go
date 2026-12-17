@@ -1,6 +1,7 @@
 package substructs
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/bits"
 )
@@ -45,7 +46,7 @@ func (p *SMPTE302MPacket) Unmarshal(buf []byte) error {
 		return fmt.Errorf("buffer is too short")
 	}
 
-	size := int(buf[0])<<8 | int(buf[1])
+	size := int(binary.BigEndian.Uint16(buf))
 	p.ChannelCount = (int(buf[2]>>6) + 1) * 2
 	p.BitDepth = 16 + int((buf[3]>>4)&0b11)*4
 
@@ -127,8 +128,7 @@ func (p SMPTE302MPacket) Marshal() ([]byte, error) {
 	}
 
 	buf := make([]byte, smpte302mHeaderSize, smpte302mHeaderSize+size)
-	buf[0] = byte(size >> 8)
-	buf[1] = byte(size)
+	binary.BigEndian.PutUint16(buf, uint16(size))
 	buf[2] = byte(p.ChannelCount/2-1) << 6
 	buf[3] = byte((p.BitDepth-16)/4) << 4
 

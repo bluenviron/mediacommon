@@ -9,7 +9,7 @@ import (
 
 // https://github.com/asticode/go-astits/blob/f593538dc04ea116394690b6cf3c916e16f0195f/data.go#L120
 func isPESPayload(i []byte) bool {
-	return uint32(i[0])<<16|uint32(i[1])<<8|uint32(i[2]) == 1
+	return i[0] == 0 && i[1] == 0 && i[2] == 1
 }
 
 // https://github.com/asticode/go-astits/blob/f593538dc04ea116394690b6cf3c916e16f0195f/data_pes.go#L150

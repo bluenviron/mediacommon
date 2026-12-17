@@ -1,6 +1,9 @@
 package substructs
 
-import "fmt"
+import (
+	"encoding/binary"
+	"fmt"
+)
 
 // ISO 13818-1, table 2-45
 const (
@@ -54,7 +57,7 @@ func (d *MetadataDescriptor) Unmarshal(buf []byte) error {
 		return fmt.Errorf("buffer too short")
 	}
 
-	d.MetadataApplicationFormat = uint16(buf[n])<<8 | uint16(buf[n+1])
+	d.MetadataApplicationFormat = binary.BigEndian.Uint16(buf[n:])
 	n += 2
 
 	if d.MetadataApplicationFormat == 0xFFFF {
@@ -62,8 +65,7 @@ func (d *MetadataDescriptor) Unmarshal(buf []byte) error {
 			return fmt.Errorf("buffer too short")
 		}
 
-		d.MetadataApplicationFormatIdentifier = uint32(buf[n])<<24 | uint32(buf[n+1])<<16 |
-			uint32(buf[n+2])<<8 | uint32(buf[n+3])
+		d.MetadataApplicationFormatIdentifier = binary.BigEndian.Uint32(buf[n:])
 		n += 4
 	}
 
@@ -79,8 +81,7 @@ func (d *MetadataDescriptor) Unmarshal(buf []byte) error {
 			return fmt.Errorf("buffer too short")
 		}
 
-		d.MetadataFormatIdentifier = uint32(buf[n])<<24 | uint32(buf[n+1])<<16 |
-			uint32(buf[n+2])<<8 | uint32(buf[n+3])
+		d.MetadataFormatIdentifier = binary.BigEndian.Uint32(buf[n:])
 		n += 4
 	}
 
@@ -197,15 +198,11 @@ func (d MetadataDescriptor) Marshal() ([]byte, error) {
 	buf := make([]byte, d.marshalSize())
 	n := 0
 
-	buf[n] = byte(d.MetadataApplicationFormat >> 8)
-	buf[n+1] = byte(d.MetadataApplicationFormat)
+	binary.BigEndian.PutUint16(buf[n:], d.MetadataApplicationFormat)
 	n += 2
 
 	if d.MetadataApplicationFormat == 0xFFFF {
-		buf[n] = byte(d.MetadataApplicationFormatIdentifier >> 24)
-		buf[n+1] = byte(d.MetadataApplicationFormatIdentifier >> 16)
-		buf[n+2] = byte(d.MetadataApplicationFormatIdentifier >> 8)
-		buf[n+3] = byte(d.MetadataApplicationFormatIdentifier)
+		binary.BigEndian.PutUint32(buf[n:], d.MetadataApplicationFormatIdentifier)
 		n += 4
 	}
 
@@ -213,10 +210,7 @@ func (d MetadataDescriptor) Marshal() ([]byte, error) {
 	n++
 
 	if d.MetadataFormat == 0xFF {
-		buf[n] = byte(d.MetadataFormatIdentifier >> 24)
-		buf[n+1] = byte(d.MetadataFormatIdentifier >> 16)
-		buf[n+2] = byte(d.MetadataFormatIdentifier >> 8)
-		buf[n+3] = byte(d.MetadataFormatIdentifier)
+		binary.BigEndian.PutUint32(buf[n:], d.MetadataFormatIdentifier)
 		n += 4
 	}
 

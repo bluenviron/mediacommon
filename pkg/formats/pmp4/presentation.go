@@ -1,6 +1,7 @@
 package pmp4
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -626,7 +627,9 @@ func (p *Presentation) marshalFtypAndMoov(w io.Writer) error {
 func (p *Presentation) marshalMdat(w io.Writer, dataSize uint32, sortedSamples []*Sample) error {
 	mdatSize := uint32(8) + dataSize
 
-	_, err := w.Write([]byte{byte(mdatSize >> 24), byte(mdatSize >> 16), byte(mdatSize >> 8), byte(mdatSize)})
+	var buf [4]byte
+	binary.BigEndian.PutUint32(buf[:], mdatSize)
+	_, err := w.Write(buf[:])
 	if err != nil {
 		return err
 	}
