@@ -1,7 +1,10 @@
 // Package g711 contains utilities to work with the G711 codec.
 package g711
 
-import "fmt"
+import (
+	"encoding/binary"
+	"fmt"
+)
 
 var alawDecodeTable = func() [256]uint16 {
 	var ret [256]uint16
@@ -45,8 +48,7 @@ type Alaw []byte
 func (c *Alaw) Unmarshal(enc []byte) {
 	*c = make([]byte, len(enc)*2)
 	for i, sample := range enc {
-		(*c)[i*2] = uint8(alawDecodeTable[sample] >> 8)
-		(*c)[(i*2)+1] = uint8(alawDecodeTable[sample])
+		binary.BigEndian.PutUint16((*c)[i*2:], alawDecodeTable[sample])
 	}
 }
 
@@ -60,7 +62,7 @@ func (c Alaw) Marshal() ([]byte, error) {
 	enc := make([]byte, le)
 
 	for i := range le {
-		sample := uint16(c[i*2])<<8 | uint16(c[(i*2)+1])
+		sample := binary.BigEndian.Uint16(c[i*2:])
 		enc[i] = alawEncodeTable[(sample+32768)>>2]
 	}
 

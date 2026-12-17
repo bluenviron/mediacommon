@@ -1,6 +1,7 @@
 package jpeg //nolint:revive
 
 import (
+	"encoding/binary"
 	"fmt"
 )
 
@@ -23,8 +24,8 @@ func (m *StartOfFrame1) Unmarshal(buf []byte) error {
 		return fmt.Errorf("precision %d is not supported", precision)
 	}
 
-	m.Height = int(buf[1])<<8 | int(buf[2])
-	m.Width = int(buf[3])<<8 | int(buf[4])
+	m.Height = int(binary.BigEndian.Uint16(buf[1:]))
+	m.Width = int(binary.BigEndian.Uint16(buf[3:]))
 
 	components := buf[5]
 	if components != 3 {
@@ -59,12 +60,12 @@ func (m *StartOfFrame1) Unmarshal(buf []byte) error {
 // Marshal encodes the marker.
 func (m StartOfFrame1) Marshal(buf []byte) []byte {
 	buf = append(buf, []byte{0xFF, MarkerStartOfFrame1}...)
-	buf = append(buf, []byte{0, 17}...)                               // length
-	buf = append(buf, []byte{8}...)                                   // precision
-	buf = append(buf, []byte{byte(m.Height >> 8), byte(m.Height)}...) // height
-	buf = append(buf, []byte{byte(m.Width >> 8), byte(m.Width)}...)   // width
-	buf = append(buf, []byte{3}...)                                   // components
-	if (m.Type & 0x3f) == 0 {                                         // component 0
+	buf = binary.BigEndian.AppendUint16(buf, 17)               // length
+	buf = append(buf, []byte{8}...)                            // precision
+	buf = binary.BigEndian.AppendUint16(buf, uint16(m.Height)) // height
+	buf = binary.BigEndian.AppendUint16(buf, uint16(m.Width))  // width
+	buf = append(buf, []byte{3}...)                            // components
+	if (m.Type & 0x3f) == 0 {                                  // component 0
 		buf = append(buf, []byte{0x00, 0x21, 0}...)
 	} else {
 		buf = append(buf, []byte{0x00, 0x22, 0}...)

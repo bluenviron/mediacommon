@@ -1,6 +1,9 @@
 package g711
 
-import "fmt"
+import (
+	"encoding/binary"
+	"fmt"
+)
 
 var mulawDecodeTable = func() [256]uint16 {
 	var ret [256]uint16
@@ -37,8 +40,7 @@ type Mulaw []byte
 func (c *Mulaw) Unmarshal(enc []byte) {
 	*c = make([]byte, len(enc)*2)
 	for i, sample := range enc {
-		(*c)[i*2] = uint8(mulawDecodeTable[sample] >> 8)
-		(*c)[(i*2)+1] = uint8(mulawDecodeTable[sample])
+		binary.BigEndian.PutUint16((*c)[i*2:], mulawDecodeTable[sample])
 	}
 }
 
@@ -52,7 +54,7 @@ func (c Mulaw) Marshal() ([]byte, error) {
 	enc := make([]byte, le)
 
 	for i := range le {
-		sample := uint16(c[i*2])<<8 | uint16(c[(i*2)+1])
+		sample := binary.BigEndian.Uint16(c[i*2:])
 		enc[i] = mulawEncodeTable[(sample+32768)>>2]
 	}
 

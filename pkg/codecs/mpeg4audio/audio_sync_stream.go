@@ -1,6 +1,11 @@
 package mpeg4audio
 
-import "fmt"
+import (
+	"encoding/binary"
+	"fmt"
+)
+
+const audioSyncWord = 0x2B7
 
 // AudioSyncStream is an AudioSyncStream.
 // Specification: ISO 14496-3, Table 1.36
@@ -16,12 +21,12 @@ func (s *AudioSyncStream) Unmarshal(buf []byte) error {
 			return fmt.Errorf("buffer is too short")
 		}
 
-		syncWord := (uint16(buf[0])<<8 | uint16(buf[1])) >> 5
-		if syncWord != 0x2B7 {
+		syncWord := binary.BigEndian.Uint16(buf) >> 5
+		if syncWord != audioSyncWord {
 			return fmt.Errorf("invalid syncword")
 		}
 
-		le := (uint16(buf[1])<<8 | uint16(buf[2])) & 0b1111111111111
+		le := binary.BigEndian.Uint16(buf[1:]) & 0x1FFF
 
 		if le == 0 {
 			return fmt.Errorf("empty frames are not supported")
@@ -56,11 +61,8 @@ func (s AudioSyncStream) Marshal() ([]byte, error) {
 	n := 0
 
 	for _, el := range s.AudioMuxElements {
-		shiftedSyncWord := 0x2B7 << 5
-		le := len(el)
-		buf[n] = byte(shiftedSyncWord >> 8)
-		buf[n+1] = byte(shiftedSyncWord) | byte(le>>8)
-		buf[n+2] = byte(le)
+		buf[n] = audioSyncWord >> 3
+		binary.BigEndian.PutUint16(buf[n+1:], (audioSyncWord&0x7)<<13|uint16(len(el)))
 		n += 3
 
 		n += copy(buf[n:], el)

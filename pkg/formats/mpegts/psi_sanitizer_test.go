@@ -2,6 +2,7 @@ package mpegts_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"slices"
 	"testing"
 
@@ -14,8 +15,7 @@ import (
 func makePSIPacket(pid uint16, payload []byte) []byte {
 	pkt := bytes.Repeat([]byte{0xff}, 188)
 	pkt[0] = 0x47
-	pkt[1] = 0x40 | byte(pid>>8)
-	pkt[2] = byte(pid)
+	binary.BigEndian.PutUint16(pkt[1:], 0x4000|pid)
 	pkt[3] = 0x10
 	copy(pkt[4:], payload)
 	return pkt
@@ -33,7 +33,7 @@ func mpegCRC32(buf []byte) []byte {
 			}
 		}
 	}
-	return []byte{byte(crc >> 24), byte(crc >> 16), byte(crc >> 8), byte(crc)}
+	return binary.BigEndian.AppendUint32(nil, crc)
 }
 
 func withCRC(sec []byte) []byte {

@@ -1,5 +1,7 @@
 package mpegts
 
+import "encoding/binary"
+
 const (
 	patTableID = 0x00
 	pmtTableID = 0x02
@@ -24,7 +26,7 @@ func computeMPEGCRC32(buf []byte) uint32 {
 }
 
 func sectionLengthAt(buf []byte) int {
-	return sectionHeaderSize + (int(buf[1]&0x0f)<<8 | int(buf[2]))
+	return sectionHeaderSize + int(binary.BigEndian.Uint16(buf[1:])&0x0FFF)
 }
 
 func isValidSectionAt(buf []byte) bool {
@@ -92,7 +94,7 @@ func (s *psiSanitizer) sanitize(pkt []byte) {
 	}
 	payload := pkt[payloadPos:]
 
-	pid := (uint16(pkt[1])&0x1f)<<8 | uint16(pkt[2])
+	pid := binary.BigEndian.Uint16(pkt[1:]) & 0x1FFF
 
 	if pid == 0 {
 		s.learnPMTPIDs(payload)
@@ -123,7 +125,7 @@ func (s *psiSanitizer) learnPMTPIDs(payload []byte) {
 	programs := section[8 : len(section)-4]
 	for len(programs) >= 4 {
 		if programs[0] != 0 || programs[1] != 0 {
-			s.pmtPIDs[(uint16(programs[2])&0x1f)<<8|uint16(programs[3])] = struct{}{}
+			s.pmtPIDs[binary.BigEndian.Uint16(programs[2:])&0x1FFF] = struct{}{}
 		}
 		programs = programs[4:]
 	}

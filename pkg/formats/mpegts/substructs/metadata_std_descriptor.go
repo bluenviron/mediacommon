@@ -2,6 +2,18 @@ package substructs
 
 import "fmt"
 
+func bigEndianUint24(buf []byte) uint32 {
+	_ = buf[2] // bounds check hint
+	return uint32(buf[0])<<16 | uint32(buf[1])<<8 | uint32(buf[2])
+}
+
+func bigEndianPutUint24(buf []byte, v uint32) {
+	_ = buf[2] // bounds check hint
+	buf[0] = byte(v >> 16)
+	buf[1] = byte(v >> 8)
+	buf[2] = byte(v)
+}
+
 // ISO 13818-1, table 2-45
 const (
 	DescriptorTagMetadataSTD = 0x27
@@ -23,13 +35,13 @@ func (d *MetadataSTDDescriptor) Unmarshal(buf []byte) error {
 
 	n := 0
 
-	d.MetadataInputLeakRate = uint32(buf[n]&0b00111111)<<16 | uint32(buf[n+1])<<8 | uint32(buf[n+2])
+	d.MetadataInputLeakRate = bigEndianUint24(buf[n:]) & 0x3FFFFF
 	n += 3
 
-	d.MetadataBufferSize = uint32(buf[n]&0b00111111)<<16 | uint32(buf[n+1])<<8 | uint32(buf[n+2])
+	d.MetadataBufferSize = bigEndianUint24(buf[n:]) & 0x3FFFFF
 	n += 3
 
-	d.MetadataOutputLeakRate = uint32(buf[n]&0b00111111)<<16 | uint32(buf[n+1])<<8 | uint32(buf[n+2])
+	d.MetadataOutputLeakRate = bigEndianUint24(buf[n:]) & 0x3FFFFF
 	n += 3
 
 	if len(buf[n:]) != 0 {
@@ -48,19 +60,13 @@ func (d MetadataSTDDescriptor) Marshal() ([]byte, error) {
 	buf := make([]byte, d.marshalSize())
 	n := 0
 
-	buf[n] = 0b11000000 | byte(d.MetadataInputLeakRate>>16)
-	buf[n+1] = byte(d.MetadataInputLeakRate >> 8)
-	buf[n+2] = byte(d.MetadataInputLeakRate)
+	bigEndianPutUint24(buf[n:], d.MetadataInputLeakRate|0xC00000)
 	n += 3
 
-	buf[n] = 0b11000000 | byte(d.MetadataBufferSize>>16)
-	buf[n+1] = byte(d.MetadataBufferSize >> 8)
-	buf[n+2] = byte(d.MetadataBufferSize)
+	bigEndianPutUint24(buf[n:], d.MetadataBufferSize|0xC00000)
 	n += 3
 
-	buf[n] = 0b11000000 | byte(d.MetadataOutputLeakRate>>16)
-	buf[n+1] = byte(d.MetadataOutputLeakRate >> 8)
-	buf[n+2] = byte(d.MetadataOutputLeakRate)
+	bigEndianPutUint24(buf[n:], d.MetadataOutputLeakRate|0xC00000)
 
 	return buf, nil
 }
