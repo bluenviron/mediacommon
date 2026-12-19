@@ -174,9 +174,12 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 						}
 
 						var sampleFlags uint32
-						if (trunFlags & trunFlagSampleFlagsPresent) != 0 {
+						switch {
+						case (trunFlags & trunFlagSampleFlagsPresent) != 0:
 							sampleFlags = e.SampleFlags
-						} else {
+						case i == 0 && (trunFlags&trunFlagFirstSampleFlagsPresent) != 0:
+							sampleFlags = trun.FirstSampleFlags
+						default:
 							sampleFlags = tfhd.DefaultSampleFlags
 						}
 						s.IsNonSyncSample = ((sampleFlags & sampleFlagIsNonSyncSample) != 0)
