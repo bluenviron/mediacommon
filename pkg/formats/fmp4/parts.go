@@ -176,6 +176,8 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 						var sampleFlags uint32
 						if (trunFlags & trunFlagSampleFlagsPresent) != 0 {
 							sampleFlags = e.SampleFlags
+						} else if i == 0 && (trunFlags&trunFlagFirstSampleFlagsPresent) != 0 {
+							sampleFlags = trun.FirstSampleFlags
 						} else {
 							sampleFlags = tfhd.DefaultSampleFlags
 						}
