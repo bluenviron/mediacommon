@@ -10,6 +10,14 @@ import (
 	imp4 "github.com/bluenviron/mediacommon/v2/internal/mp4"
 )
 
+func boundedExpand(h *amp4.ReadHandle) ([]any, error) {
+	if len(h.Path) >= 20 {
+		return nil, fmt.Errorf("maximum MP4 box depth exceeded")
+	}
+
+	return h.Expand()
+}
+
 // Init is a fMP4 initialization block.
 type Init struct {
 	Tracks   []*InitTrack
@@ -83,7 +91,7 @@ func (i *Init) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingMvhd
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "udta":
 			if state != waitingTrak {
@@ -91,7 +99,7 @@ func (i *Init) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = readingUserData
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "mvhd":
 			if state != waitingMvhd {
@@ -99,7 +107,7 @@ func (i *Init) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingTrak
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "trak":
 			if state != waitingTrak {
@@ -113,7 +121,7 @@ func (i *Init) Unmarshal(r io.ReadSeeker) error {
 			curTrack = &InitTrack{}
 			i.Tracks = append(i.Tracks, curTrack)
 			state = waitingTkhd
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "tkhd":
 			if state != waitingTkhd {
@@ -134,7 +142,7 @@ func (i *Init) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "mdhd":
 			if state != waitingMdhd {
@@ -159,7 +167,7 @@ func (i *Init) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "stsd":
 			if state != waitingStsd {
@@ -168,7 +176,7 @@ func (i *Init) Unmarshal(r io.ReadSeeker) error {
 
 			codecBoxesReader = &imp4.CodecBoxesReader{}
 			state = readingCodec
-			return h.Expand()
+			return boundedExpand(h)
 		}
 
 		return nil, nil

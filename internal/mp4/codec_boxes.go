@@ -138,6 +138,14 @@ func esdsFindDecoderSpecificInfo(descriptors []amp4.Descriptor) []byte {
 	return nil
 }
 
+func boundedExpand(h *amp4.ReadHandle) ([]any, error) {
+	if len(h.Path) >= 20 {
+		return nil, fmt.Errorf("maximum MP4 box depth exceeded")
+	}
+
+	return h.Expand()
+}
+
 type readState int
 
 const (
@@ -192,7 +200,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingAvcC
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "avcC":
 		if r.state != waitingAvcC {
@@ -234,7 +242,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.width = int(vp09.Width)
 		r.height = int(vp09.Height)
 		r.state = waitingVpcC
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "vpcC":
 		if r.state != waitingVpcC {
@@ -263,7 +271,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingHvcC
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "hvcC":
 		if r.state != waitingHvcC {
@@ -303,7 +311,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.channelCount = int(mp4a.ChannelCount)
 
 		r.state = waitingAudioEsds
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "av01":
 		if r.state != initial {
@@ -311,7 +319,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingAv1C
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "av1C":
 		if r.state != waitingAv1C {
@@ -340,7 +348,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingDOps
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "dOps":
 		if r.state != waitingDOps {
@@ -364,7 +372,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingDfLa
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "dfLa":
 		if r.state != waitingDfLa {
@@ -406,7 +414,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.width = int(mp4v.Width)
 		r.height = int(mp4v.Height)
 		r.state = waitingVideoEsds
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "esds":
 		box, _, err := h.ReadPayload()
@@ -517,7 +525,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.channelCount = int(ac3.ChannelCount)
 
 		r.state = waitingDac3
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "dac3":
 		if r.state != waitingDac3 {
@@ -561,7 +569,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.channelCount = int(eac3.ChannelCount)
 
 		r.state = waitingDec3
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "dec3":
 		if r.state != waitingDec3 {
@@ -610,7 +618,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.channelCount = int(ipcm.ChannelCount)
 
 		r.state = waitingPcmC
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "pcmC":
 		if r.state != waitingPcmC {
