@@ -52,6 +52,14 @@ func totalSamples(tracks []*Track) int {
 	return n
 }
 
+func boundedExpand(h *amp4.ReadHandle) ([]any, error) {
+	if len(h.Path) >= 20 {
+		return nil, fmt.Errorf("maximum MP4 box depth exceeded")
+	}
+
+	return h.Expand()
+}
+
 // Presentation is timed sequence of video/audio samples.
 type Presentation struct {
 	Tracks []*Track
@@ -129,7 +137,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingMvhd
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "mvhd":
 			if state != waitingMvhd {
@@ -137,7 +145,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingTrak
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "trak":
 			if state != waitingTrak && (state != waitingSampleProps || !stcoReceived) {
@@ -155,7 +163,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			state = waitingTkhd
 			stszReceived = false
 			stcoReceived = false
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "tkhd":
 			if state != waitingTkhd {
@@ -177,7 +185,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingElst
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "elst":
 			if state != waitingElst {
@@ -193,7 +201,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingMdhd
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "mdhd":
 			if state != waitingMdhd {
@@ -220,7 +228,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "stsd":
 			if state != waitingStsd {
@@ -229,7 +237,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 
 			codecBoxesReader = &imp4.CodecBoxesReader{}
 			state = readingCodec
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "stts":
 			if state != waitingSamples {

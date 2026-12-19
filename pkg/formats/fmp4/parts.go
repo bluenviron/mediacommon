@@ -52,7 +52,7 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 				*ps = append(*ps, curPart)
 				moofOffset = h.BoxInfo.Offset
 				state = waitingMfhd
-				return h.Expand()
+				return boundedExpand(h)
 
 			case "mfhd":
 				if state != waitingMfhd {
@@ -88,7 +88,7 @@ func (ps *Parts) Unmarshal(byts []byte) error {
 				tfdt = nil
 				tfhd = nil
 				state = waitingTfdtTfhdTrun
-				return h.Expand()
+				return boundedExpand(h)
 
 			case "tfhd":
 				if state != waitingTfdtTfhdTrun || tfhd != nil {
