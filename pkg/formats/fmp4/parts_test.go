@@ -344,6 +344,39 @@ func TestPartsUnmarshalTfdtV0(t *testing.T) {
 	require.Equal(t, expected, parts)
 }
 
+func TestPartsUnmarshalFirstSampleFlags(t *testing.T) {
+	enc := []byte{
+		0, 0, 0, 120, 'm', 'o', 'o', 'f',
+		0, 0, 0, 16, 'm', 'f', 'h', 'd',
+		0, 0, 0, 0, 0, 0, 0, 1,
+		0, 0, 0, 96, 't', 'r', 'a', 'f',
+		// tfhd: one-byte samples, non-sync by default
+		0, 0, 0, 24, 't', 'f', 'h', 'd',
+		0, 2, 0, 0x30, 0, 0, 0, 1,
+		0, 0, 0, 1, 1, 1, 0, 0,
+		0, 0, 0, 16, 't', 'f', 'd', 't',
+		0, 0, 0, 0, 0, 0, 0, 0,
+		// Each trun starts with a sync sample, even with zero first_sample_flags.
+		0, 0, 0, 24, 't', 'r', 'u', 'n',
+		0, 0, 0, 5, 0, 0, 0, 2,
+		0, 0, 0, 128, 2, 0, 0, 0,
+		0, 0, 0, 24, 't', 'r', 'u', 'n',
+		0, 0, 0, 5, 0, 0, 0, 2,
+		0, 0, 0, 130, 0, 0, 0, 0,
+		0, 0, 0, 12, 'm', 'd', 'a', 't',
+		1, 2, 3, 4,
+	}
+
+	var parts fmp4.Parts
+	require.NoError(t, parts.Unmarshal(enc))
+	require.Equal(t, []*fmp4.Sample{
+		{Payload: []byte{1}},
+		{Payload: []byte{2}, IsNonSyncSample: true},
+		{Payload: []byte{3}},
+		{Payload: []byte{4}, IsNonSyncSample: true},
+	}, parts[0].Tracks[0].Samples)
+}
+
 func TestPartsUnmarshalTrunTooManySamples(t *testing.T) {
 	for _, ca := range []struct {
 		name string
