@@ -86,7 +86,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 
 	type chunk struct {
 		sampleCount int
-		offset      uint32
+		offset      uint64
 	}
 
 	var state readState
@@ -403,7 +403,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 
 			stszReceived = true
 
-		case "stco":
+		case "stco", "co64":
 			if state != waitingSampleProps || !stszReceived || stcoReceived {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
@@ -412,20 +412,28 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			if err2 != nil {
 				return nil, err2
 			}
-			stco := box.(*amp4.Stco)
+			switch b := box.(type) {
+			case *amp4.Stco:
+				if len(b.ChunkOffset) != len(curChunks) {
+					return nil, fmt.Errorf("invalid stco")
+				}
+				for i, chunk := range curChunks {
+					chunk.offset = uint64(b.ChunkOffset[i])
+				}
 
-			if len(stco.ChunkOffset) != len(curChunks) {
-				return nil, fmt.Errorf("invalid stco")
-			}
-
-			for i, chunk := range curChunks {
-				chunk.offset = stco.ChunkOffset[i]
+			case *amp4.Co64:
+				if len(b.ChunkOffset) != len(curChunks) {
+					return nil, fmt.Errorf("invalid co64")
+				}
+				for i, chunk := range curChunks {
+					chunk.offset = b.ChunkOffset[i]
+				}
 			}
 
 			i := 0
 
 			for _, chunk := range curChunks {
-				off := uint64(chunk.offset)
+				off := chunk.offset
 
 				for range chunk.sampleCount {
 					sampleSize := curSampleSizes[i]
