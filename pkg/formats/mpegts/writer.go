@@ -237,9 +237,20 @@ func (w *Writer) WriteMPEG1Video(
 	pts int64,
 	frame []byte,
 ) error {
+	return w.WriteMPEG1VideoWithDTS(track, pts, pts, frame)
+}
+
+// WriteMPEG1VideoWithDTS writes a MPEG-1/2 Video frame with a DTS distinct from its PTS,
+// as needed by streams with B-frames (see mpeg1video.DTSExtractor).
+func (w *Writer) WriteMPEG1VideoWithDTS(
+	track *Track,
+	pts int64,
+	dts int64,
+	frame []byte,
+) error {
 	randomAccess := bytes.Contains(frame, []byte{0, 0, 1, 0xB8})
 
-	return w.writeVideo(track, pts, pts, randomAccess, frame)
+	return w.writeVideo(track, pts, dts, randomAccess, frame)
 }
 
 // WriteOpus writes Opus packets.
