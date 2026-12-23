@@ -232,14 +232,26 @@ func (w *Writer) WriteMPEG4Video(
 }
 
 // WriteMPEG1Video writes a MPEG-1/2 Video frame.
+//
+// Deprecated: replaced by WriteMPEG1Video2, that supports B-frames.
 func (w *Writer) WriteMPEG1Video(
 	track *Track,
 	pts int64,
 	frame []byte,
 ) error {
+	return w.WriteMPEG1Video2(track, pts, pts, frame)
+}
+
+// WriteMPEG1Video2 writes a MPEG-1/2 Video frame.
+func (w *Writer) WriteMPEG1Video2(
+	track *Track,
+	pts int64,
+	dts int64,
+	frame []byte,
+) error {
 	randomAccess := bytes.Contains(frame, []byte{0, 0, 1, 0xB8})
 
-	return w.writeVideo(track, pts, pts, randomAccess, frame)
+	return w.writeVideo(track, pts, dts, randomAccess, frame)
 }
 
 // WriteOpus writes Opus packets.
