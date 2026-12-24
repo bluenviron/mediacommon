@@ -75,7 +75,7 @@ func (c *AudioSpecificConfig) unmarshalBits(buf []byte, pos *int) error {
 	c.Type = ObjectType(tmp)
 
 	switch c.Type {
-	case ObjectTypeAACLC, ObjectTypeSBR, ObjectTypePS:
+	case ObjectTypeAACMain, ObjectTypeAACLC, ObjectTypeAACSSR, ObjectTypeAACLTP, ObjectTypeSBR, ObjectTypePS:
 	default:
 		return fmt.Errorf("unsupported object type: %d", c.Type)
 	}

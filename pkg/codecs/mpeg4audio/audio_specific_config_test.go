@@ -99,6 +99,36 @@ var audioSpecificConfigCases = []struct {
 		},
 	},
 	{
+		"aac-main 44.1khz stereo",
+		[]byte{0x0a, 0x10},
+		mpeg4audio.AudioSpecificConfig{
+			Type:          mpeg4audio.ObjectTypeAACMain,
+			SampleRate:    44100,
+			ChannelConfig: 2,
+			ChannelCount:  2,
+		},
+	},
+	{
+		"aac-ssr 44.1khz stereo",
+		[]byte{0x1a, 0x10},
+		mpeg4audio.AudioSpecificConfig{
+			Type:          mpeg4audio.ObjectTypeAACSSR,
+			SampleRate:    44100,
+			ChannelConfig: 2,
+			ChannelCount:  2,
+		},
+	},
+	{
+		"aac-ltp 44.1khz stereo",
+		[]byte{0x22, 0x10},
+		mpeg4audio.AudioSpecificConfig{
+			Type:          mpeg4audio.ObjectTypeAACLTP,
+			SampleRate:    44100,
+			ChannelConfig: 2,
+			ChannelCount:  2,
+		},
+	},
+	{
 		"sbr (he-aac v1) 44.1khz mono",
 		[]byte{0x2b, 0x8a, 0x08, 0x00},
 		mpeg4audio.AudioSpecificConfig{

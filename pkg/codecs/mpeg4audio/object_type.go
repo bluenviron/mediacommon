@@ -6,7 +6,10 @@ type ObjectType int
 
 // supported types.
 const (
-	ObjectTypeAACLC ObjectType = 2
-	ObjectTypeSBR   ObjectType = 5
-	ObjectTypePS    ObjectType = 29
+	ObjectTypeAACMain ObjectType = 1
+	ObjectTypeAACLC   ObjectType = 2
+	ObjectTypeAACSSR  ObjectType = 3
+	ObjectTypeAACLTP  ObjectType = 4
+	ObjectTypeSBR     ObjectType = 5
+	ObjectTypePS      ObjectType = 29
 )
