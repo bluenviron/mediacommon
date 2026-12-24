@@ -2,6 +2,7 @@ package fmp4_test
 
 import (
 	"bytes"
+	"strconv"
 	"testing"
 
 	amp4 "github.com/abema/go-mp4"
@@ -2498,6 +2499,61 @@ func TestInitMarshal(t *testing.T) {
 			err := ca.dec.Marshal(&buf)
 			require.NoError(t, err)
 			require.Equal(t, ca.enc, buf.Bytes())
+		})
+	}
+}
+
+func TestInitMarshalOpusChannels(t *testing.T) {
+	for _, ca := range []struct {
+		channelCount int
+		family       uint8
+		streamCount  uint8
+		coupledCount uint8
+		mapping      []uint8
+	}{
+		{1, 0, 0, 0, nil},
+		{2, 0, 0, 0, nil},
+		{3, 1, 2, 1, []uint8{0, 2, 1}},
+		{4, 1, 2, 2, []uint8{0, 1, 2, 3}},
+		{5, 1, 3, 2, []uint8{0, 4, 1, 2, 3}},
+		{6, 1, 4, 2, []uint8{0, 4, 1, 2, 3, 5}},
+		{7, 1, 4, 3, []uint8{0, 4, 1, 2, 3, 5, 6}},
+		{8, 1, 5, 3, []uint8{0, 6, 1, 2, 3, 4, 5, 7}},
+	} {
+		t.Run(strconv.Itoa(ca.channelCount), func(t *testing.T) {
+			init := fmp4.Init{
+				Tracks: []*fmp4.InitTrack{{
+					ID:        1,
+					TimeScale: 48000,
+					Codec:     &codecs.Opus{ChannelCount: ca.channelCount},
+				}},
+			}
+
+			var buf seekablebuffer.Buffer
+			err := init.Marshal(&buf)
+			require.NoError(t, err)
+
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), amp4.BoxTypeOpus(), amp4.BoxTypeDOps(),
+			})
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+
+			require.Equal(t, &amp4.DOps{
+				OutputChannelCount:   uint8(ca.channelCount),
+				PreSkip:              312,
+				InputSampleRate:      48000,
+				ChannelMappingFamily: ca.family,
+				StreamCount:          ca.streamCount,
+				CoupledCount:         ca.coupledCount,
+				ChannelMapping:       ca.mapping,
+			}, boxes[0].Payload)
+
+			var dec fmp4.Init
+			err = dec.Unmarshal(bytes.NewReader(buf.Bytes()))
+			require.NoError(t, err)
+			require.Equal(t, init, dec)
 		})
 	}
 }
