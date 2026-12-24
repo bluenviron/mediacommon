@@ -17,6 +17,24 @@ import (
 // ErrReadEnded is returned when reading codec boxes has ended.
 var ErrReadEnded = fmt.Errorf("OK")
 
+type opusChannelMapping struct {
+	streamCount  uint8
+	coupledCount uint8
+	mapping      []uint8
+}
+
+// channel mappings of family 1, by channel count.
+// Mono and stereo use family 0, which has no mapping.
+// Specification: RFC7845, section 5.1.1.2
+var opusChannelMappings = map[int]opusChannelMapping{
+	3: {2, 1, []uint8{0, 2, 1}},
+	4: {2, 2, []uint8{0, 1, 2, 3}},
+	5: {3, 2, []uint8{0, 4, 1, 2, 3}},
+	6: {4, 2, []uint8{0, 4, 1, 2, 3, 5}},
+	7: {4, 3, []uint8{0, 4, 1, 2, 3, 5, 6}},
+	8: {5, 3, []uint8{0, 6, 1, 2, 3, 4, 5, 7}},
+}
+
 func boolToUint8(v bool) uint8 {
 	if v {
 		return 1
@@ -1063,11 +1081,20 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 			return err
 		}
 
-		_, err = w.WriteBox(&amp4.DOps{ // <dOps/>
+		dops := &amp4.DOps{ // <dOps/>
 			OutputChannelCount: uint8(codec.ChannelCount),
 			PreSkip:            312,
 			InputSampleRate:    48000,
-		})
+		}
+
+		if m, ok := opusChannelMappings[codec.ChannelCount]; ok {
+			dops.ChannelMappingFamily = 1
+			dops.StreamCount = m.streamCount
+			dops.CoupledCount = m.coupledCount
+			dops.ChannelMapping = m.mapping
+		}
+
+		_, err = w.WriteBox(dops)
 		if err != nil {
 			return err
 		}
