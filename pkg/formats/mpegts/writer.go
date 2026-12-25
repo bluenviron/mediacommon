@@ -50,6 +50,55 @@ func mpeg1AudioMarshalSize(frames [][]byte) int {
 	return n
 }
 
+func writeMetadataAUWrapper(in []byte) ([]byte, error) {
+	const maxDataPerCell = 65535
+	dataLen := len(in)
+	cellCount := dataLen / maxDataPerCell
+	if (dataLen % maxDataPerCell) != 0 {
+		cellCount++
+	}
+
+	bufLen := 5*cellCount + dataLen
+	out := make([]byte, bufLen)
+	n := 0
+
+	for i := range cellCount {
+		cellDataLen := min(maxDataPerCell, len(in))
+		cellData := in[:cellDataLen]
+		in = in[cellDataLen:]
+
+		var fragmentIndication uint8
+		switch {
+		case cellCount == 1:
+			fragmentIndication = 0b11
+
+		case i == 0:
+			fragmentIndication = 0b10
+
+		case i == cellCount-1:
+			fragmentIndication = 0b01
+
+		default:
+			fragmentIndication = 0b00
+		}
+
+		n2, err := substructs.MetadataAUCell{
+			MetadataServiceID:      0,
+			SequenceNumber:         uint8(i),
+			CellFragmentIndication: fragmentIndication,
+			DecoderConfigFlag:      false,
+			RandomAccessIndicator:  true,
+			AUCellData:             cellData,
+		}.MarshalTo(out[n:])
+		if err != nil {
+			return nil, err
+		}
+		n += n2
+	}
+
+	return out, nil
+}
+
 // Writer is a MPEG-TS writer.
 type Writer struct {
 	W      io.Writer
@@ -292,6 +341,8 @@ func (w *Writer) WriteMPEG1Audio(
 }
 
 // WriteAC3 writes a AC-3 frame.
+//
+// Deprecated: replaced by WriteAC32.
 func (w *Writer) WriteAC3(
 	track *Track,
 	pts int64,
@@ -300,13 +351,59 @@ func (w *Writer) WriteAC3(
 	return w.writeAudio(track, pts, frame)
 }
 
+// WriteAC32 writes one or more AC-3 frames into a single PES packet.
+func (w *Writer) WriteAC32(
+	track *Track,
+	pts int64,
+	frames [][]byte,
+) error {
+	return w.writeAudio(track, pts, bytes.Join(frames, nil))
+}
+
 // WriteEAC3 writes an E-AC-3 (Dolby Digital Plus) frame.
+//
+// Deprecated: replaced by WriteEAC32.
 func (w *Writer) WriteEAC3(
 	track *Track,
 	pts int64,
 	frame []byte,
 ) error {
 	return w.writeAudio(track, pts, frame)
+}
+
+// WriteEAC32 writes one or more E-AC-3 (Dolby Digital Plus) frames into a single PES packet.
+func (w *Writer) WriteEAC32(
+	track *Track,
+	pts int64,
+	frames [][]byte,
+) error {
+	return w.writeAudio(track, pts, bytes.Join(frames, nil))
+}
+
+// WriteSMPTE302M writes SMPTE 302M samples.
+// Samples are interleaved and big endian. Samples with a bit depth of 20 are stored in 24 bits, left-aligned.
+func (w *Writer) WriteSMPTE302M(
+	track *Track,
+	pts int64,
+	samples []byte,
+) error {
+	codec := track.Codec.(*codecs.SMPTE302M)
+
+	pkt := substructs.SMPTE302MPacket{
+		BitDepth:     codec.BitDepth,
+		ChannelCount: codec.ChannelCount,
+		Samples:      samples,
+		BlockPos:     track.smpte302mBlockPos,
+	}
+
+	enc, err := pkt.Marshal()
+	if err != nil {
+		return err
+	}
+
+	track.smpte302mBlockPos = (track.smpte302mBlockPos + pkt.FrameCount()) % substructs.SMPTE302MBlockSize
+
+	return w.writeData(track, true, pts, streamIDPrivate, enc)
 }
 
 // WriteKLV writes a KLV unit.

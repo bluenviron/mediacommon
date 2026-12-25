@@ -1,6 +1,7 @@
 package jpeg //nolint:revive
 
 import (
+	"encoding/binary"
 	"fmt"
 )
 
@@ -15,6 +16,6 @@ func (m *DefineRestartInterval) Unmarshal(buf []byte) error {
 		return fmt.Errorf("unsupported DRI size of %d", len(buf))
 	}
 
-	m.Interval = uint16(buf[0])<<8 | uint16(buf[1])
+	m.Interval = binary.BigEndian.Uint16(buf)
 	return nil
 }

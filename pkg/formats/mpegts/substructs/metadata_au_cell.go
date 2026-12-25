@@ -1,7 +1,10 @@
 // Package substructs contains MPEG-TS substructures.
 package substructs
 
-import "fmt"
+import (
+	"encoding/binary"
+	"fmt"
+)
 
 // MetadataAUCell is a metadata_AU_cell.
 // Specification: ISO 13818-1, table 2-97
@@ -31,7 +34,7 @@ func (c *MetadataAUCell) Unmarshal(buf []byte) (int, error) {
 	c.RandomAccessIndicator = ((buf[n] >> 4) & 0b1) != 0
 	n++
 
-	auCellDataLength := int(uint16(buf[n])<<8 | uint16(buf[n+1]))
+	auCellDataLength := int(binary.BigEndian.Uint16(buf[n:]))
 	n += 2
 
 	if auCellDataLength == 0 {
@@ -48,16 +51,6 @@ func (c *MetadataAUCell) Unmarshal(buf []byte) (int, error) {
 	return n, nil
 }
 
-func (c MetadataAUCell) marshalSize() int {
-	return 5 + len(c.AUCellData)
-}
-
-func (c MetadataAUCell) marshal() ([]byte, error) {
-	buf := make([]byte, c.marshalSize())
-	_, err := c.MarshalTo(buf)
-	return buf, err
-}
-
 // MarshalTo marshals a MetadataAUCell to a buffer.
 func (c MetadataAUCell) MarshalTo(buf []byte) (int, error) {
 	n := 0
@@ -70,9 +63,7 @@ func (c MetadataAUCell) MarshalTo(buf []byte) (int, error) {
 		flagToByte(c.RandomAccessIndicator)<<4 | 0b1111
 	n++
 
-	auCellDataLength := len(c.AUCellData)
-	buf[n] = byte(auCellDataLength >> 8)
-	buf[n+1] = byte(auCellDataLength)
+	binary.BigEndian.PutUint16(buf[n:], uint16(len(c.AUCellData)))
 	n += 2
 
 	n += copy(buf[n:], c.AUCellData)

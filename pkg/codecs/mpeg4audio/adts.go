@@ -1,13 +1,16 @@
 package mpeg4audio
 
 import (
+	"encoding/binary"
 	"fmt"
 )
 
 // ADTSPacket is an ADTS packet.
 // Specification: ISO 14496-3, Table 1.A.5
 type ADTSPacket struct {
-	Type       ObjectType
+	// >= 1 and <= 4
+	Type ObjectType
+
 	SampleRate int
 
 	// 0: channel layout defined by a PCE at the start of raw_data_block
@@ -19,6 +22,7 @@ type ADTSPacket struct {
 	// Deprecated: replaced by ChannelConfig
 	ChannelCount int
 
+	// guaranteed to contain at least 1 byte.
 	AU []byte
 }
 
@@ -35,14 +39,18 @@ func (ps *ADTSPackets) Unmarshal(buf []byte) error {
 			return fmt.Errorf("invalid length")
 		}
 
-		syncWord := (uint16(buf[pos]) << 4) | (uint16(buf[pos+1]) >> 4)
+		syncWord := binary.BigEndian.Uint16(buf[pos:]) >> 4
 		if syncWord != 0xfff {
 			return fmt.Errorf("invalid syncword")
 		}
 
+		// When protection_absent is 0, adts_error_check() places
+		// a 16-bit crc_check after the header (ISO 14496-3, adts_frame()).
+		// The CRC is skipped and not verified.
+		headerLen := 7
 		protectionAbsent := buf[pos+1] & 0x01
 		if protectionAbsent != 1 {
-			return fmt.Errorf("CRC is not supported")
+			headerLen = 9
 		}
 
 		pkt := &ADTSPacket{}
@@ -60,7 +68,7 @@ func (ps *ADTSPackets) Unmarshal(buf []byte) error {
 			return fmt.Errorf("invalid sample rate index: %d", sampleRateIndex)
 		}
 
-		pkt.ChannelConfig = ((buf[pos+2] & 0x01) << 2) | ((buf[pos+3] >> 6) & 0x03)
+		pkt.ChannelConfig = uint8((binary.BigEndian.Uint16(buf[pos+2:]) >> 6) & 0x07)
 		switch {
 		case pkt.ChannelConfig >= 1 && pkt.ChannelConfig <= 6:
 			pkt.ChannelCount = int(pkt.ChannelConfig)
@@ -85,9 +93,9 @@ func (ps *ADTSPackets) Unmarshal(buf []byte) error {
 			return fmt.Errorf("unsupported channel configuration: %d", pkt.ChannelConfig)
 		}
 
-		frameLen := int(((uint16(buf[pos+3])&0x03)<<11)|
-			(uint16(buf[pos+4])<<3)|
-			((uint16(buf[pos+5])>>5)&0x07)) - 7
+		frameLen := int(binary.BigEndian.Uint16(buf[pos+4:]) >> 5)
+		frameLen |= int(buf[pos+3]&0x03) << 11
+		frameLen -= headerLen
 
 		if frameLen <= 0 {
 			return fmt.Errorf("invalid FrameLen")
@@ -102,12 +110,12 @@ func (ps *ADTSPackets) Unmarshal(buf []byte) error {
 			return fmt.Errorf("frame count greater than 1 is not supported")
 		}
 
-		if len(buf[pos+7:]) < frameLen {
+		if (bl - pos - headerLen) < frameLen {
 			return fmt.Errorf("invalid frame length")
 		}
 
-		pkt.AU = buf[pos+7 : pos+7+frameLen]
-		pos += 7 + frameLen
+		pkt.AU = buf[pos+headerLen : pos+headerLen+frameLen]
+		pos += headerLen + frameLen
 
 		*ps = append(*ps, pkt)
 
@@ -133,11 +141,6 @@ func (ps ADTSPackets) Marshal() ([]byte, error) {
 	pos := 0
 
 	for _, pkt := range ps {
-		// ADTS only supports ObjectType 1-4 (profile 0-3)
-		if pkt.Type < 1 || pkt.Type > 4 {
-			return nil, fmt.Errorf("ADTS only supports ObjectType 1-4, got %d", pkt.Type)
-		}
-
 		sampleRateIndex, ok := reverseSampleRates[pkt.SampleRate]
 		if !ok {
 			return nil, fmt.Errorf("invalid sample rate: %d", pkt.SampleRate)
@@ -163,12 +166,10 @@ func (ps ADTSPackets) Marshal() ([]byte, error) {
 
 		const fullness = 0x07FF // like ffmpeg does
 
-		buf[pos+0] = 0xFF
-		buf[pos+1] = 0xF1
+		binary.BigEndian.PutUint16(buf[pos:], 0xFFF1)
 		buf[pos+2] = byte(pkt.Type-1)<<6 | byte(sampleRateIndex)<<2 | (pkt.ChannelConfig >> 2)
 		buf[pos+3] = (pkt.ChannelConfig&0x03)<<6 | byte(frameLen>>11)
-		buf[pos+4] = byte(frameLen >> 3)
-		buf[pos+5] = byte(frameLen&0x07)<<5 | byte(fullness>>6)
+		binary.BigEndian.PutUint16(buf[pos+4:], uint16(frameLen)<<5|fullness>>6)
 		buf[pos+6] = byte(fullness&0x3F) << 2
 		pos += 7
 

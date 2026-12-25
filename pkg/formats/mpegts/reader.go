@@ -58,16 +58,40 @@ type ReaderOnDataMPEG4AudioLATMFunc func(pts int64, els [][]byte) error
 type ReaderOnDataMPEG1AudioFunc func(pts int64, frames [][]byte) error
 
 // ReaderOnDataAC3Func is the prototype of the callback passed to OnDataAC3.
+//
+// Deprecated: replaced by ReaderOnDataAC3Func2.
 type ReaderOnDataAC3Func func(pts int64, frame []byte) error
 
+// ReaderOnDataAC3Func2 is the prototype of the callback passed to OnDataAC32.
+type ReaderOnDataAC3Func2 func(pts int64, frames [][]byte) error
+
 // ReaderOnDataEAC3Func is the prototype of the callback passed to OnDataEAC3.
+//
+// Deprecated: replaced by ReaderOnDataEAC3Func2.
 type ReaderOnDataEAC3Func func(pts int64, frame []byte) error
+
+// ReaderOnDataEAC3Func2 is the prototype of the callback passed to OnDataEAC32.
+// Each frame is an access unit: an independent substream followed by its dependent substreams.
+type ReaderOnDataEAC3Func2 func(pts int64, frames [][]byte) error
+
+// ReaderOnDataSMPTE302MFunc is the prototype of the callback passed to OnDataSMPTE302M.
+type ReaderOnDataSMPTE302MFunc func(pts int64, samples []byte) error
 
 // ReaderOnDataKLVFunc is the prototype of the callback passed to OnDataKLV.
 type ReaderOnDataKLVFunc func(pts int64, data []byte) error
 
 // ReaderOnDataDVBSubtitleFunc is the prototype of the callback passed to OnDataDVBSubtitle.
 type ReaderOnDataDVBSubtitleFunc func(pts int64, data []byte) error
+
+func countLATMElementsWithoutConfig(els [][]byte) int {
+	for i, el := range els {
+		useSameStreamMux := el[0]&0x80 != 0
+		if !useSameStreamMux {
+			return i
+		}
+	}
+	return len(els)
+}
 
 func findPMT(dem *robustDemuxer) (*astits.PMTData, error) {
 	for {
@@ -141,53 +165,55 @@ func readMetadataAUWrapper(in []byte) ([]byte, error) {
 	}
 }
 
-func writeMetadataAUWrapper(in []byte) ([]byte, error) {
-	const maxDataPerCell = 65535
-	dataLen := len(in)
-	cellCount := dataLen / maxDataPerCell
-	if (dataLen % maxDataPerCell) != 0 {
-		cellCount++
-	}
+func splitAC3Frames(data []byte) ([][]byte, error) {
+	var frames [][]byte
 
-	bufLen := 5*cellCount + dataLen
-	out := make([]byte, bufLen)
-	n := 0
-
-	for i := range cellCount {
-		cellDataLen := min(maxDataPerCell, len(in))
-		cellData := in[:cellDataLen]
-		in = in[cellDataLen:]
-
-		var fragmentIndication uint8
-		switch {
-		case cellCount == 1:
-			fragmentIndication = 0b11
-
-		case i == 0:
-			fragmentIndication = 0b10
-
-		case i == cellCount-1:
-			fragmentIndication = 0b01
-
-		default:
-			fragmentIndication = 0b00
-		}
-
-		n2, err := substructs.MetadataAUCell{
-			MetadataServiceID:      0,
-			SequenceNumber:         uint8(i),
-			CellFragmentIndication: fragmentIndication,
-			DecoderConfigFlag:      false,
-			RandomAccessIndicator:  true,
-			AUCellData:             cellData,
-		}.MarshalTo(out[n:])
+	for len(data) != 0 {
+		var syncInfo ac3.SyncInfo
+		err := syncInfo.Unmarshal(data)
 		if err != nil {
 			return nil, err
 		}
-		n += n2
+
+		size := syncInfo.FrameSize()
+		if len(data) < size {
+			return nil, fmt.Errorf("buffer is too short")
+		}
+
+		frames = append(frames, data[:size])
+		data = data[size:]
 	}
 
-	return out, nil
+	return frames, nil
+}
+
+func splitEAC3Frames(data []byte) ([][]byte, error) {
+	var frames [][]byte
+	start := 0
+	pos := 0
+
+	for pos < len(data) {
+		var syncInfo eac3.SyncInfo
+		err := syncInfo.Unmarshal(data[pos:])
+		if err != nil {
+			return nil, err
+		}
+
+		size := syncInfo.FrameSize()
+		if len(data)-pos < size {
+			return nil, fmt.Errorf("buffer is too short")
+		}
+
+		startsAccessUnit := syncInfo.Strmtyp != 1 && syncInfo.Substreamid == 0
+		if startsAccessUnit && pos != start {
+			frames = append(frames, data[start:pos])
+			start = pos
+		}
+
+		pos += size
+	}
+
+	return append(frames, data[start:]), nil
 }
 
 // Reader is a MPEG-TS reader.
@@ -400,15 +426,39 @@ func (r *Reader) OnDataOpus(track *Track, cb ReaderOnDataOpusFunc) {
 
 // OnDataMPEG4Audio sets a callback that is called when data from an MPEG-4 Audio track is received.
 func (r *Reader) OnDataMPEG4Audio(track *Track, cb ReaderOnDataMPEG4AudioFunc) {
+	// start of a frame that ends in one of the next PES packets, and its PTS.
+	var partial []byte
+	var partialPTS int64
+
 	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
 		if pts != dts {
 			r.onDecodeError(fmt.Errorf("PTS is not equal to DTS"))
 			return nil
 		}
 
+		// the PTS of a PES packet is the one of the first frame that starts in it
+		// (ISO 13818-1, 2.4.3.7), so a frame that started before keeps its own PTS.
+		resumed := len(partial) != 0
+		if resumed {
+			joined := make([]byte, len(partial)+len(data))
+			n := copy(joined, partial)
+			copy(joined[n:], data)
+			data = joined
+		}
+
+		n := adtsWholeFramesLen(data)
+		if n == 0 {
+			if !resumed {
+				partialPTS = pts
+			}
+			partial = data
+			return nil
+		}
+
 		var pkts mpeg4audio.ADTSPackets
-		err := pkts.Unmarshal(data)
+		err := pkts.Unmarshal(data[:n])
 		if err != nil {
+			partial = nil
 			r.onDecodeError(fmt.Errorf("invalid ADTS: %w", err))
 			return nil
 		}
@@ -418,12 +468,28 @@ func (r *Reader) OnDataMPEG4Audio(track *Track, cb ReaderOnDataMPEG4AudioFunc) {
 			aus[i] = pkt.AU
 		}
 
-		return cb(pts, aus)
+		// whole frames that started in this PES packet
+		started := len(pkts)
+		groupPTS := pts
+		if resumed {
+			started--
+			groupPTS = partialPTS
+		}
+
+		partial = data[n:]
+		partialPTS = pts + int64(started)*mpeg4audio.SamplesPerAccessUnit*90000/int64(pkts[0].SampleRate)
+
+		return cb(groupPTS, aus)
 	}
 }
 
 // OnDataMPEG4AudioLATM sets a callback that is called when data from an MPEG-4 Audio LATM track is received.
+// Elements that precede the first StreamMuxConfig are discarded.
 func (r *Reader) OnDataMPEG4AudioLATM(track *Track, cb ReaderOnDataMPEG4AudioLATMFunc) {
+	conf := track.Codec.(*codecs.MPEG4AudioLATM).StreamMuxConfig
+	sampleRate := int64(conf.Programs[0].Layers[0].AudioSpecificConfig.SampleRate)
+	confReceived := false
+
 	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
 		if pts != dts {
 			r.onDecodeError(fmt.Errorf("PTS is not equal to DTS"))
@@ -437,7 +503,49 @@ func (r *Reader) OnDataMPEG4AudioLATM(track *Track, cb ReaderOnDataMPEG4AudioLAT
 			return nil
 		}
 
-		return cb(pts, s.AudioMuxElements)
+		els := s.AudioMuxElements
+
+		if !confReceived {
+			discarded := countLATMElementsWithoutConfig(els)
+			if discarded == len(els) {
+				return nil
+			}
+
+			confReceived = true
+			els = els[discarded:]
+			if discarded > 0 {
+				pts += int64(discarded) * mpeg4audio.SamplesPerAccessUnit * 90000 / sampleRate
+			}
+		}
+
+		return cb(pts, els)
+	}
+}
+
+// OnDataSMPTE302M sets a callback that is called when data from a SMPTE 302M track is received.
+// Samples are interleaved and big endian. Samples with a bit depth of 20 are stored in 24 bits, left-aligned.
+func (r *Reader) OnDataSMPTE302M(track *Track, cb ReaderOnDataSMPTE302MFunc) {
+	codec := track.Codec.(*codecs.SMPTE302M)
+
+	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
+		if pts != dts {
+			r.onDecodeError(fmt.Errorf("PTS is not equal to DTS"))
+			return nil
+		}
+
+		var pkt substructs.SMPTE302MPacket
+		err := pkt.Unmarshal(data)
+		if err != nil {
+			r.onDecodeError(err)
+			return nil
+		}
+
+		if pkt.BitDepth != codec.BitDepth || pkt.ChannelCount != codec.ChannelCount {
+			r.onDecodeError(fmt.Errorf("dynamic SMPTE 302M parameters are not supported"))
+			return nil
+		}
+
+		return cb(pts, pkt.Samples)
 	}
 }
 
@@ -480,6 +588,9 @@ func (r *Reader) OnDataMPEG1Audio(track *Track, cb ReaderOnDataMPEG1AudioFunc) {
 }
 
 // OnDataAC3 sets a callback that is called when data from an AC-3 track is received.
+// The callback receives the whole PES payload, that might contain multiple frames.
+//
+// Deprecated: replaced by OnDataAC32.
 func (r *Reader) OnDataAC3(track *Track, cb ReaderOnDataAC3Func) {
 	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
 		if pts != dts {
@@ -487,16 +598,8 @@ func (r *Reader) OnDataAC3(track *Track, cb ReaderOnDataAC3Func) {
 			return nil
 		}
 
-		var syncInfo ac3.SyncInfo
-		err := syncInfo.Unmarshal(data)
-		if err != nil {
-			r.onDecodeError(err)
-			return nil
-		}
-		size := syncInfo.FrameSize()
-
-		if size != len(data) {
-			r.onDecodeError(fmt.Errorf("unexpected frame size: got %d, expected %d", len(data), size))
+		if len(data) == 0 {
+			r.onDecodeError(fmt.Errorf("empty frame"))
 			return nil
 		}
 
@@ -504,9 +607,35 @@ func (r *Reader) OnDataAC3(track *Track, cb ReaderOnDataAC3Func) {
 	}
 }
 
+// OnDataAC32 sets a callback that is called when data from an AC-3 track is received.
+// A PES packet can contain multiple frames; the PTS refers to the first one.
+func (r *Reader) OnDataAC32(track *Track, cb ReaderOnDataAC3Func2) {
+	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
+		if pts != dts {
+			r.onDecodeError(fmt.Errorf("PTS is not equal to DTS"))
+			return nil
+		}
+
+		if len(data) == 0 {
+			r.onDecodeError(fmt.Errorf("empty frame"))
+			return nil
+		}
+
+		frames, err := splitAC3Frames(data)
+		if err != nil {
+			r.onDecodeError(err)
+			return nil
+		}
+
+		return cb(pts, frames)
+	}
+}
+
 // OnDataEAC3 sets a callback that is called when data from an E-AC-3 track is received.
 // E-AC3 supports multiple substreams (independent + dependent) concatenated together.
 // We validate only the first substream's sync header and pass the full data to the callback.
+//
+// Deprecated: replaced by OnDataEAC32.
 func (r *Reader) OnDataEAC3(track *Track, cb ReaderOnDataEAC3Func) {
 	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
 		if pts != dts {
@@ -514,21 +643,37 @@ func (r *Reader) OnDataEAC3(track *Track, cb ReaderOnDataEAC3Func) {
 			return nil
 		}
 
-		// Validate E-AC3 sync header
-		var syncInfo eac3.SyncInfo
-		err := syncInfo.Unmarshal(data)
+		if len(data) == 0 {
+			r.onDecodeError(fmt.Errorf("empty frame"))
+			return nil
+		}
+
+		return cb(pts, data)
+	}
+}
+
+// OnDataEAC32 sets a callback that is called when data from an E-AC-3 track is received.
+// A PES packet can contain multiple frames; the PTS refers to the first one.
+// Each frame is an independent substream followed by its dependent substreams.
+func (r *Reader) OnDataEAC32(track *Track, cb ReaderOnDataEAC3Func2) {
+	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
+		if pts != dts {
+			r.onDecodeError(fmt.Errorf("PTS is not equal to DTS"))
+			return nil
+		}
+
+		if len(data) == 0 {
+			r.onDecodeError(fmt.Errorf("empty frame"))
+			return nil
+		}
+
+		frames, err := splitEAC3Frames(data)
 		if err != nil {
 			r.onDecodeError(err)
 			return nil
 		}
 
-		// E-AC3 allows multiple substreams concatenated together (independent + dependent).
-		// The frmsiz in the header only covers the first substream.
-		// Rather than parsing all substreams, we just validate the sync header and
-		// pass the full data. The downstream decoder will handle substream parsing.
-		// This matches how other decoders (FFmpeg) handle E-AC3 PES packets.
-
-		return cb(pts, data)
+		return cb(pts, frames)
 	}
 }
 

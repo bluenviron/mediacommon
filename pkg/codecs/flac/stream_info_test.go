@@ -1,19 +1,21 @@
-package flac
+package flac_test
 
 import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/flac"
 )
 
 var streamInfoCases = []struct {
 	name string
-	dec  StreamInfo
+	dec  flac.StreamInfo
 	enc  []byte
 }{
 	{
 		"stereo 44.1kHz 16-bit",
-		StreamInfo{
+		flac.StreamInfo{
 			MinBlockSize: 4096,
 			MaxBlockSize: 4096,
 			MinFrameSize: 0,
@@ -37,7 +39,7 @@ var streamInfoCases = []struct {
 	},
 	{
 		"5.1 surround 96kHz 24-bit with samples and MD5",
-		StreamInfo{
+		flac.StreamInfo{
 			MinBlockSize: 256,
 			MaxBlockSize: 65535,
 			MinFrameSize: 100,
@@ -64,7 +66,7 @@ var streamInfoCases = []struct {
 	},
 	{
 		"mono 48kHz 32-bit large TotalSamples",
-		StreamInfo{
+		flac.StreamInfo{
 			MinBlockSize: 16,
 			MaxBlockSize: 4096,
 			MinFrameSize: 1024,
@@ -72,7 +74,7 @@ var streamInfoCases = []struct {
 			SampleRate:   48000,
 			ChannelCount: 1,
 			BitDepth:     32,
-			TotalSamples: 0x100000000,
+			TotalSamples: 0x102345678,
 			MD5:          [16]byte{},
 		},
 		[]byte{
@@ -81,7 +83,7 @@ var streamInfoCases = []struct {
 			0x00, 0x04, 0x00, // MinFrameSize = 1024
 			0x02, 0x00, 0x00, // MaxFrameSize = 131072
 			0x0B, 0xB8, 0x01, 0xF1, // SampleRate=48000, ChannelCount=1, BitDepth=32
-			0x00, 0x00, 0x00, 0x00, // TotalSamples = 0x100000000
+			0x02, 0x34, 0x56, 0x78, // TotalSamples = 0x102345678
 			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // MD5
 			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 		},
@@ -101,12 +103,22 @@ func TestStreamInfoMarshal(t *testing.T) {
 func TestStreamInfoUnmarshal(t *testing.T) {
 	for _, ca := range streamInfoCases {
 		t.Run(ca.name, func(t *testing.T) {
-			var s StreamInfo
+			var s flac.StreamInfo
 			err := s.Unmarshal(ca.enc)
 			require.NoError(t, err)
 			require.Equal(t, ca.dec, s)
 		})
 	}
+}
+
+func TestStreamInfoUnmarshalZeroSampleRate(t *testing.T) {
+	info := streamInfoCases[0].dec
+	info.SampleRate = 0
+	enc, err := info.Marshal()
+	require.NoError(t, err)
+
+	var s flac.StreamInfo
+	require.EqualError(t, s.Unmarshal(enc), "invalid sample rate: 0")
 }
 
 func FuzzStreamInfoUnmarshal(f *testing.F) {
@@ -115,11 +127,13 @@ func FuzzStreamInfoUnmarshal(f *testing.F) {
 	}
 
 	f.Fuzz(func(t *testing.T, b []byte) {
-		var s StreamInfo
+		var s flac.StreamInfo
 		err := s.Unmarshal(b)
 		if err != nil {
 			return
 		}
+
+		require.NotZero(t, s.SampleRate)
 
 		_, err = s.Marshal()
 		require.NoError(t, err)

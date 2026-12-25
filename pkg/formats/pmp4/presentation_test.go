@@ -1,26 +1,30 @@
-package pmp4
+package pmp4_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
 	"io"
+	"runtime"
 	"testing"
 
+	amp4 "github.com/abema/go-mp4"
 	"github.com/stretchr/testify/require"
 
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
+	"github.com/bluenviron/mediacommon/v2/pkg/formats/pmp4"
 )
 
 var casesPresentation = []struct {
 	name string
-	dec  Presentation
+	dec  pmp4.Presentation
 	enc  []byte
 }{
 	{
 		"standard",
-		Presentation{
-			Tracks: []*Track{
+		pmp4.Presentation{
+			Tracks: []*pmp4.Track{
 				{
 					ID:         1,
 					TimeScale:  90000,
@@ -31,9 +35,9 @@ var casesPresentation = []struct {
 							0x27, 0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04,
 							0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
 						},
-						PPS: []byte{0x08, 0x06, 0x07, 0x08},
+						PPS: []byte{0x68, 0xce, 0x3c, 0x80},
 					},
-					Samples: []*Sample{
+					Samples: []*pmp4.Sample{
 						{
 							Duration:    90000,
 							PayloadSize: 2,
@@ -76,7 +80,7 @@ var casesPresentation = []struct {
 						},
 						PPS: []byte{0x08},
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -95,7 +99,7 @@ var casesPresentation = []struct {
 						ChromaSubsampling: 1,
 						ColorRange:        false,
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -111,7 +115,7 @@ var casesPresentation = []struct {
 							8, 0, 0, 0, 66, 167, 191, 228, 96, 13, 0, 64,
 						},
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -132,7 +136,7 @@ var casesPresentation = []struct {
 							0x2e, 0x31, 0x33, 0x34, 0x2e, 0x31, 0x30, 0x30,
 						},
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -150,7 +154,7 @@ var casesPresentation = []struct {
 							0x14, 0x4a, 0x00, 0x01, 0x00, 0x00,
 						},
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -165,7 +169,7 @@ var casesPresentation = []struct {
 						Width:  640,
 						Height: 480,
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -179,7 +183,7 @@ var casesPresentation = []struct {
 					Codec: &codecs.Opus{
 						ChannelCount: 2,
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -198,7 +202,7 @@ var casesPresentation = []struct {
 							ChannelCount:  2, //nolint:staticcheck
 						},
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -213,7 +217,7 @@ var casesPresentation = []struct {
 						SampleRate:   48000,
 						ChannelCount: 2,
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -233,7 +237,7 @@ var casesPresentation = []struct {
 						LfeOn:        true,
 						BitRateCode:  0xf,
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -249,7 +253,7 @@ var casesPresentation = []struct {
 						SampleRate:   48000,
 						ChannelCount: 2,
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -333,7 +337,7 @@ var casesPresentation = []struct {
 			0x42, 0xc0, 0x28, 0xd9, 0x00, 0x78, 0x02, 0x27,
 			0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00,
 			0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
-			0x01, 0x00, 0x04, 0x08, 0x06, 0x07, 0x08, 0x00,
+			0x01, 0x00, 0x04, 0x68, 0xce, 0x3c, 0x80, 0x00,
 			0x00, 0x00, 0x18, 0x73, 0x74, 0x74, 0x73, 0x00,
 			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
 			0x00, 0x00, 0x03, 0x00, 0x01, 0x5f, 0x90, 0x00,
@@ -407,8 +411,8 @@ var casesPresentation = []struct {
 			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 			0x00, 0x00, 0x00, 0x18, 0xff, 0xff, 0x00, 0x00,
 			0x00, 0x5d, 0x68, 0x76, 0x63, 0x43, 0x01, 0x01,
-			0x60, 0x00, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00,
-			0x00, 0x03, 0x78, 0xf0, 0x00, 0xfc, 0xfd, 0xf8,
+			0x60, 0x00, 0x00, 0x00, 0x90, 0x00, 0x00, 0x00,
+			0x00, 0x00, 0x78, 0xf0, 0x00, 0xfc, 0xfd, 0xf8,
 			0xf8, 0x00, 0x00, 0x0f, 0x03, 0x20, 0x00, 0x01,
 			0x00, 0x04, 0x01, 0x02, 0x03, 0x04, 0x21, 0x00,
 			0x01, 0x00, 0x2a, 0x42, 0x01, 0x01, 0x01, 0x60,
@@ -1101,8 +1105,8 @@ var casesPresentation = []struct {
 	},
 	{
 		"no samples",
-		Presentation{
-			Tracks: []*Track{
+		pmp4.Presentation{
+			Tracks: []*pmp4.Track{
 				{
 					ID:        2,
 					TimeScale: 90000,
@@ -1118,7 +1122,7 @@ var casesPresentation = []struct {
 						},
 						PPS: []byte{0x08},
 					},
-					Samples: []*Sample{{
+					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
 						GetPayload: func() ([]byte, error) {
@@ -1211,8 +1215,8 @@ var casesPresentation = []struct {
 			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 			0x00, 0x00, 0x00, 0x00, 0x18, 0xff, 0xff, 0x00,
 			0x00, 0x00, 0x5d, 0x68, 0x76, 0x63, 0x43, 0x01,
-			0x01, 0x60, 0x00, 0x00, 0x00, 0x03, 0x00, 0x90,
-			0x00, 0x00, 0x03, 0x78, 0xf0, 0x00, 0xfc, 0xfd,
+			0x01, 0x60, 0x00, 0x00, 0x00, 0x90, 0x00, 0x00,
+			0x00, 0x00, 0x00, 0x78, 0xf0, 0x00, 0xfc, 0xfd,
 			0xf8, 0xf8, 0x00, 0x00, 0x0f, 0x03, 0x20, 0x00,
 			0x01, 0x00, 0x04, 0x01, 0x02, 0x03, 0x04, 0x21,
 			0x00, 0x01, 0x00, 0x2a, 0x42, 0x01, 0x01, 0x01,
@@ -1305,8 +1309,8 @@ var casesPresentation = []struct {
 	},
 	{
 		"long duration",
-		Presentation{
-			Tracks: []*Track{
+		pmp4.Presentation{
+			Tracks: []*pmp4.Track{
 				{
 					ID:         1,
 					TimeScale:  90000,
@@ -1317,9 +1321,9 @@ var casesPresentation = []struct {
 							0x27, 0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04,
 							0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
 						},
-						PPS: []byte{0x08, 0x06, 0x07, 0x08},
+						PPS: []byte{0x68, 0xce, 0x3c, 0x80},
 					},
-					Samples: []*Sample{
+					Samples: []*pmp4.Sample{
 						{
 							Duration:    2268000000,
 							PayloadSize: 2,
@@ -1415,7 +1419,7 @@ var casesPresentation = []struct {
 			0x42, 0xc0, 0x28, 0xd9, 0x00, 0x78, 0x02, 0x27,
 			0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00,
 			0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
-			0x01, 0x00, 0x04, 0x08, 0x06, 0x07, 0x08, 0x00,
+			0x01, 0x00, 0x04, 0x68, 0xce, 0x3c, 0x80, 0x00,
 			0x00, 0x00, 0x18, 0x73, 0x74, 0x74, 0x73, 0x00,
 			0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
 			0x00, 0x00, 0x02, 0x87, 0x2e, 0xef, 0x00, 0x00,
@@ -1437,7 +1441,7 @@ var casesPresentation = []struct {
 	},
 }
 
-func getSampleData(t *testing.T, p *Presentation) map[int][][]byte {
+func getSampleData(t *testing.T, p *pmp4.Presentation) map[int][][]byte {
 	t.Helper()
 
 	sampleData := make(map[int][][]byte)
@@ -1453,7 +1457,7 @@ func getSampleData(t *testing.T, p *Presentation) map[int][][]byte {
 	return sampleData
 }
 
-func removeGetPayloads(p *Presentation) []func() ([]byte, error) {
+func removeGetPayloads(p *pmp4.Presentation) []func() ([]byte, error) {
 	var ret []func() ([]byte, error) //nolint:prealloc
 	for _, track := range p.Tracks {
 		for _, sample := range track.Samples {
@@ -1464,7 +1468,7 @@ func removeGetPayloads(p *Presentation) []func() ([]byte, error) {
 	return ret
 }
 
-func restoreGetPayloads(p *Presentation, getPayloads []func() ([]byte, error)) {
+func restoreGetPayloads(p *pmp4.Presentation, getPayloads []func() ([]byte, error)) {
 	i := 0
 	for _, track := range p.Tracks {
 		for _, sample := range track.Samples {
@@ -1477,7 +1481,7 @@ func restoreGetPayloads(p *Presentation, getPayloads []func() ([]byte, error)) {
 func TestPresentationUnmarshal(t *testing.T) {
 	for _, ca := range casesPresentation {
 		t.Run(ca.name, func(t *testing.T) {
-			var p Presentation
+			var p pmp4.Presentation
 			err := p.Unmarshal(bytes.NewReader(ca.enc))
 			require.NoError(t, err)
 
@@ -1499,7 +1503,7 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 	for _, ca := range []struct {
 		name string
 		enc  []byte
-		dec  Presentation
+		dec  pmp4.Presentation
 	}{
 		{
 			"ctts version 0",
@@ -1577,7 +1581,7 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0x42, 0xc0, 0x28, 0xd9, 0x00, 0x78, 0x02, 0x27,
 				0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00,
 				0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
-				0x01, 0x00, 0x04, 0x08, 0x06, 0x07, 0x08, 0x00,
+				0x01, 0x00, 0x04, 0x68, 0xce, 0x3c, 0x80, 0x00,
 				0x00, 0x00, 0x18, 0x73, 0x74, 0x74, 0x73, 0x00,
 				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00,
 				0x00, 0x00, 0x03, 0x00, 0x01, 0x5f, 0x90, 0x00,
@@ -1599,8 +1603,8 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0x00, 0x00, 0x0e, 0x6d, 0x64, 0x61, 0x74, 0x01,
 				0x02, 0x03, 0x04, 0x05, 0x06,
 			},
-			Presentation{
-				Tracks: []*Track{{
+			pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
 					ID:        1,
 					TimeScale: 90000,
 					Codec: &codecs.H264{
@@ -1609,9 +1613,9 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 							0x27, 0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04,
 							0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
 						},
-						PPS: []byte{0x08, 0x06, 0x07, 0x08},
+						PPS: []byte{0x68, 0xce, 0x3c, 0x80},
 					},
-					Samples: []*Sample{
+					Samples: []*pmp4.Sample{
 						{
 							Duration:    90000,
 							PayloadSize: 2,
@@ -1720,14 +1724,14 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0x00, 0x00, 0x00, 0x0e, 0x6d, 0x64, 0x61, 0x74,
 				0x01, 0x02, 0x03, 0x04, 0x05, 0x06,
 			},
-			Presentation{
-				Tracks: []*Track{{
+			pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
 					ID:        1,
 					TimeScale: 48000,
 					Codec: &codecs.Opus{
 						ChannelCount: 2,
 					},
-					Samples: []*Sample{
+					Samples: []*pmp4.Sample{
 						{
 							Duration:    960,
 							PayloadSize: 2,
@@ -1830,8 +1834,8 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0xe1, 0x00, 0x19, 0x67, 0x42, 0xc0, 0x28, 0xd9,
 				0x00, 0x78, 0x02, 0x27, 0xe5, 0x84, 0x00, 0x00,
 				0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0,
-				0x3c, 0x60, 0xc9, 0x20, 0x01, 0x00, 0x04, 0x08,
-				0x06, 0x07, 0x08, 0x00, 0x00, 0x00, 0x18, 0x73,
+				0x3c, 0x60, 0xc9, 0x20, 0x01, 0x00, 0x04, 0x68,
+				0xce, 0x3c, 0x80, 0x00, 0x00, 0x00, 0x18, 0x73,
 				0x74, 0x74, 0x73, 0x00, 0x00, 0x00, 0x00, 0x00,
 				0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x87,
 				0x2e, 0xef, 0x00, 0x00, 0x00, 0x00, 0x18, 0x63,
@@ -1850,8 +1854,8 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0x00, 0x00, 0x0c, 0x6d, 0x64, 0x61, 0x74, 0x01,
 				0x02, 0x03, 0x04,
 			},
-			Presentation{
-				Tracks: []*Track{{
+			pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
 					ID:         1,
 					TimeScale:  90000,
 					TimeOffset: 90000,
@@ -1861,9 +1865,9 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 							0x27, 0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04,
 							0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
 						},
-						PPS: []byte{0x08, 0x06, 0x07, 0x08},
+						PPS: []byte{0x68, 0xce, 0x3c, 0x80},
 					},
-					Samples: []*Sample{
+					Samples: []*pmp4.Sample{
 						{
 							Duration:    2268000000,
 							PayloadSize: 2,
@@ -2017,8 +2021,8 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0x00, 0xca, 0xff, 0xc3, 0xcc, 0x40, 0x1a, 0x01,
 				0x88,
 			},
-			Presentation{
-				Tracks: []*Track{
+			pmp4.Presentation{
+				Tracks: []*pmp4.Track{
 					{
 						ID:        1,
 						TimeScale: 15360,
@@ -2028,7 +2032,7 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 								0x00, 0xbe, 0x00, 0x10,
 							},
 						},
-						Samples: []*Sample{
+						Samples: []*pmp4.Sample{
 							{
 								Duration:    512,
 								PayloadSize: 57,
@@ -2407,8 +2411,8 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0x00, 0x00, 0x00, 0x4c, 0x61, 0x76, 0x66, 0x36,
 				0x32, 0x2e, 0x33, 0x2e, 0x31, 0x30, 0x30,
 			},
-			Presentation{
-				Tracks: []*Track{{
+			pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
 					ID:        1,
 					TimeScale: 15360,
 					Codec: &codecs.H264{
@@ -2419,7 +2423,7 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 						},
 						PPS: []byte{0x68, 0xce, 0x3c, 0x80},
 					},
-					Samples: []*Sample{
+					Samples: []*pmp4.Sample{
 						{
 							Duration:    512,
 							PayloadSize: 1524,
@@ -2791,8 +2795,8 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0x48, 0x61, 0x6e, 0x64, 0x6c, 0x65, 0x72, 0x00,
 				0x00, 0x00, 0x00, 0x08, 0x69, 0x6c, 0x73, 0x74,
 			},
-			Presentation{
-				Tracks: []*Track{{
+			pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
 					ID:        1,
 					TimeScale: 1000,
 					Codec: &codecs.H264{
@@ -2804,7 +2808,7 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 						},
 						PPS: []byte{0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0},
 					},
-					Samples: []*Sample{
+					Samples: []*pmp4.Sample{
 						{
 							Duration:    1000,
 							PayloadSize: 50,
@@ -2887,8 +2891,8 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0xe1, 0x00, 0x19, 0x67, 0x42, 0xc0, 0x28, 0xd9,
 				0x00, 0x78, 0x02, 0x27, 0xe5, 0x84, 0x00, 0x00,
 				0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0,
-				0x3c, 0x60, 0xc9, 0x20, 0x01, 0x00, 0x04, 0x08,
-				0x06, 0x07, 0x08, 0x00, 0x00, 0x00, 0x18, 0x73,
+				0x3c, 0x60, 0xc9, 0x20, 0x01, 0x00, 0x04, 0x68,
+				0xce, 0x3c, 0x80, 0x00, 0x00, 0x00, 0x18, 0x73,
 				0x74, 0x74, 0x73, 0x00, 0x00, 0x00, 0x00, 0x00,
 				0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00,
 				0x00, 0x0e, 0x10, 0x00, 0x00, 0x00, 0x14, 0x73,
@@ -2909,8 +2913,8 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				0x00, 0x02, 0xc3, 0x00, 0x00, 0x00, 0x0c, 0x6d,
 				0x64, 0x61, 0x74, 0x01, 0x02, 0x03, 0x04,
 			},
-			Presentation{
-				Tracks: []*Track{{
+			pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
 					ID:        1,
 					TimeScale: 90000,
 					Codec: &codecs.H264{
@@ -2919,9 +2923,9 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 							0x27, 0xe5, 0x84, 0x00, 0x00, 0x03, 0x00, 0x04,
 							0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c, 0x60, 0xc9, 0x20,
 						},
-						PPS: []byte{0x08, 0x06, 0x07, 0x08},
+						PPS: []byte{0x68, 0xce, 0x3c, 0x80},
 					},
-					Samples: []*Sample{
+					Samples: []*pmp4.Sample{
 						{
 							Duration:    3600,
 							PayloadSize: 2,
@@ -2943,7 +2947,7 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 		},
 	} {
 		t.Run(ca.name, func(t *testing.T) {
-			var p Presentation
+			var p pmp4.Presentation
 			err := p.Unmarshal(bytes.NewReader(ca.enc))
 			require.NoError(t, err)
 
@@ -2976,13 +2980,28 @@ func (r *seekFailer) Seek(offset int64, whence int) (int64, error) {
 func TestPresentationGetPayloadSeekError(t *testing.T) {
 	r := &seekFailer{ReadSeeker: bytes.NewReader(casesPresentation[0].enc)}
 
-	var p Presentation
+	var p pmp4.Presentation
 	err := p.Unmarshal(r)
 	require.NoError(t, err)
 
 	r.fail = true
 	_, err = p.Tracks[0].Samples[0].GetPayload()
 	require.EqualError(t, err, "seek error")
+}
+
+func TestPresentationUnmarshalSampleBeyondEOF(t *testing.T) {
+	data := append([]byte(nil), casesPresentation[0].enc...)
+	idx := bytes.Index(data, []byte("stsz"))
+	require.NotEqual(t, -1, idx)
+
+	data[idx+8] = 0xFF
+	data[idx+9] = 0xFF
+	data[idx+10] = 0xFF
+	data[idx+11] = 0xFF
+
+	var p pmp4.Presentation
+	err := p.Unmarshal(bytes.NewReader(data))
+	require.EqualError(t, err, "invalid sample size")
 }
 
 func TestPresentationMarshal(t *testing.T) {
@@ -2996,13 +3015,198 @@ func TestPresentationMarshal(t *testing.T) {
 	}
 }
 
+func TestPresentationUnmarshalZeroAudioSampleEntryRate(t *testing.T) {
+	for _, ca := range []struct {
+		name    string
+		codec   codecs.Codec
+		boxType amp4.BoxType
+		wantErr string
+	}{
+		{
+			"MPEG-1 Audio",
+			&codecs.MPEG1Audio{SampleRate: 48000, ChannelCount: 1},
+			amp4.BoxTypeMp4a(),
+			"invalid MP4A sample rate: 0",
+		},
+		{
+			"AC-3",
+			&codecs.AC3{SampleRate: 48000, ChannelCount: 1},
+			amp4.BoxTypeAC3(),
+			"invalid AC-3 sample rate: 0",
+		},
+		{
+			"E-AC-3",
+			&codecs.EAC3{SampleRate: 48000, ChannelCount: 1},
+			amp4.BoxTypeEC3(),
+			"invalid E-AC-3 sample rate: 0",
+		},
+		{
+			"LPCM",
+			&codecs.LPCM{SampleRate: 48000, ChannelCount: 1, BitDepth: 16},
+			amp4.BoxTypeIpcm(),
+			"invalid LPCM sample rate: 0",
+		},
+		{
+			"96 kHz AAC",
+			&codecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
+				Type:          mpeg4audio.ObjectTypeAACLC,
+				SampleRate:    96000,
+				ChannelConfig: 1,
+			}},
+			amp4.BoxTypeMp4a(),
+			"",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			p := pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
+					ID:        1,
+					TimeScale: 48000,
+					Codec:     ca.codec,
+					Samples: []*pmp4.Sample{{
+						Duration:    1,
+						PayloadSize: 2,
+						GetPayload: func() ([]byte, error) {
+							return []byte{0, 0}, nil
+						},
+					}},
+				}},
+			}
+			var buf bytes.Buffer
+			require.NoError(t, p.Marshal(&buf))
+
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), ca.boxType,
+			})
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			box := boxes[0]
+			box.Payload.(*amp4.AudioSampleEntry).SampleRate = 0
+
+			var entry bytes.Buffer
+			_, err = amp4.Marshal(&entry, box.Payload, box.Info.Context)
+			require.NoError(t, err)
+			copy(buf.Bytes()[box.Info.Offset+box.Info.HeaderSize:], entry.Bytes())
+
+			var decoded pmp4.Presentation
+			err = decoded.Unmarshal(bytes.NewReader(buf.Bytes()))
+			if ca.wantErr != "" {
+				require.EqualError(t, err, ca.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, decoded.Tracks, 1)
+			require.IsType(t, &codecs.MPEG4Audio{}, decoded.Tracks[0].Codec)
+			require.Equal(t, 96000, decoded.Tracks[0].Codec.(*codecs.MPEG4Audio).Config.SampleRate)
+		})
+	}
+}
+
+func TestPresentationUnmarshalSttsHugeEntryCount(t *testing.T) {
+	var buf bytes.Buffer
+	err := casesPresentation[0].dec.Marshal(&buf)
+	require.NoError(t, err)
+	enc := buf.Bytes()
+
+	pos := bytes.Index(enc, []byte("stts"))
+	require.NotEqual(t, -1, pos)
+	countPos := pos + 8
+	enc[countPos] = 0xff
+	enc[countPos+1] = 0xff
+	enc[countPos+2] = 0xff
+	enc[countPos+3] = 0xff
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+
+	var p pmp4.Presentation
+	err = p.Unmarshal(bytes.NewReader(enc))
+
+	runtime.ReadMemStats(&after)
+	t.Logf("err=%v allocated=%d bytes", err, after.TotalAlloc-before.TotalAlloc)
+
+	require.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(10*1024*1024))
+}
+
+func newSingleSampleTrack(id int) *pmp4.Track {
+	src := casesPresentation[0].dec.Tracks[1]
+	return &pmp4.Track{
+		ID:        id,
+		TimeScale: src.TimeScale,
+		Codec:     src.Codec,
+		Samples: []*pmp4.Sample{{
+			Duration:    90000,
+			PayloadSize: 2,
+			GetPayload: func() ([]byte, error) {
+				return []byte{1, 2}, nil
+			},
+		}},
+	}
+}
+
+func claimSampleCount(enc []byte, from int, count uint32) int {
+	countBytes := binary.BigEndian.AppendUint32(nil, count)
+
+	pos := from + bytes.Index(enc[from:], []byte("stts"))
+	copy(enc[pos+12:], countBytes)
+
+	pos = from + bytes.Index(enc[from:], []byte("ctts"))
+	copy(enc[pos+12:], countBytes)
+
+	pos = from + bytes.Index(enc[from:], []byte("stsc"))
+	copy(enc[pos+16:], countBytes)
+
+	pos = from + bytes.Index(enc[from:], []byte("stsz"))
+	copy(enc[pos+8:], []byte{0, 0, 0, 2})
+	copy(enc[pos+12:], countBytes)
+
+	return pos + 4
+}
+
+func TestPresentationUnmarshalTooManyTracks(t *testing.T) {
+	var p pmp4.Presentation
+	for i := range 65 {
+		p.Tracks = append(p.Tracks, newSingleSampleTrack(i+1))
+	}
+
+	var buf bytes.Buffer
+	err := p.Marshal(&buf)
+	require.NoError(t, err)
+
+	var dec pmp4.Presentation
+	err = dec.Unmarshal(bytes.NewReader(buf.Bytes()))
+	require.EqualError(t, err, "too many tracks")
+}
+
+func TestPresentationUnmarshalTooManySamplesAcrossTracks(t *testing.T) {
+	p := pmp4.Presentation{
+		Tracks: []*pmp4.Track{newSingleSampleTrack(1), newSingleSampleTrack(2)},
+	}
+
+	var buf bytes.Buffer
+	err := p.Marshal(&buf)
+	require.NoError(t, err)
+	enc := buf.Bytes()
+
+	const maxSamples = 30 * 60 * 60 * 48
+
+	next := claimSampleCount(enc, 0, 1)
+	claimSampleCount(enc, next, maxSamples)
+
+	var dec pmp4.Presentation
+	err = dec.Unmarshal(bytes.NewReader(enc))
+	require.EqualError(t, err, "max samples reached")
+}
+
 func FuzzPresentationUnmarshal(f *testing.F) {
 	for _, ca := range casesPresentation {
 		f.Add(ca.enc)
 	}
 
 	f.Fuzz(func(t *testing.T, b []byte) {
-		var p Presentation
+		var p pmp4.Presentation
 		err := p.Unmarshal(bytes.NewReader(b))
 		if err != nil {
 			return
@@ -3030,4 +3234,27 @@ func FuzzPresentationUnmarshal(f *testing.F) {
 		err = p.Marshal(&buf)
 		require.NoError(t, err)
 	})
+}
+
+func TestPresentationUnmarshalInvalidStss(t *testing.T) {
+	for _, ca := range []struct {
+		name   string
+		number []byte
+	}{
+		{"zero", []byte{0x00, 0x00, 0x00, 0x00}},
+		{"out of range", []byte{0x00, 0x00, 0x00, 0x04}},
+		{"max", []byte{0xff, 0xff, 0xff, 0xff}},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			enc := append([]byte(nil), casesPresentation[0].enc...)
+
+			pos := bytes.Index(enc, []byte("stss"))
+			require.NotEqual(t, -1, pos)
+			copy(enc[pos+12:], ca.number)
+
+			var p pmp4.Presentation
+			err := p.Unmarshal(bytes.NewReader(enc))
+			require.EqualError(t, err, "invalid stss")
+		})
+	}
 }

@@ -26,11 +26,9 @@ func (pt PartTrack) marshal(w *imp4.Writer) (*amp4.Trun, int, error) {
 		return nil, 0, err
 	}
 
-	flags := 0
-
 	_, err = w.WriteBox(&amp4.Tfhd{ // <tfhd/>
 		FullBox: amp4.FullBox{
-			Flags: [3]byte{2, byte(flags >> 8), byte(flags)},
+			Flags: [3]byte{2, 0, 0},
 		},
 		TrackID: uint32(pt.ID),
 	})
@@ -49,7 +47,7 @@ func (pt PartTrack) marshal(w *imp4.Writer) (*amp4.Trun, int, error) {
 		return nil, 0, err
 	}
 
-	flags = trunFlagDataOffsetPreset |
+	flags := trunFlagDataOffsetPreset |
 		trunFlagSampleDurationPresent |
 		trunFlagSampleSizePresent
 
@@ -65,10 +63,11 @@ func (pt PartTrack) marshal(w *imp4.Writer) (*amp4.Trun, int, error) {
 	trun := &amp4.Trun{ // <trun/>
 		FullBox: amp4.FullBox{
 			Version: 1,
-			Flags:   [3]byte{0, byte(flags >> 8), byte(flags)},
 		},
 		SampleCount: uint32(len(pt.Samples)),
 	}
+
+	trun.SetFlags(uint32(flags))
 
 	for _, sample := range pt.Samples {
 		var flags uint32

@@ -1,7 +1,7 @@
-// Package pmp4 contains a MP4 presentation reader and writer.
 package pmp4
 
 import (
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -11,13 +11,11 @@ import (
 	amp4 "github.com/abema/go-mp4"
 
 	imp4 "github.com/bluenviron/mediacommon/v2/internal/mp4"
-	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4/seekablebuffer"
+	"github.com/bluenviron/mediacommon/v2/pkg/seekablebuffer"
 )
 
 const (
 	globalTimescale = 1000
-	maxSamples      = 30 * 60 * 60 * 48 // 30 fps @ 2 days
-	maxChunks       = maxSamples
 )
 
 func durationMp4ToGo(v int64, timeScale uint32) time.Duration {
@@ -25,6 +23,41 @@ func durationMp4ToGo(v int64, timeScale uint32) time.Duration {
 	secs := v / timeScale64
 	dec := v % timeScale64
 	return time.Duration(secs)*time.Second + time.Duration(dec)*time.Second/time.Duration(timeScale64)
+}
+
+func readerSize(r io.Seeker) (uint64, error) {
+	curPos, err := r.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return 0, err
+	}
+
+	size, err := r.Seek(0, io.SeekEnd)
+	if err != nil {
+		return 0, err
+	}
+
+	_, err = r.Seek(curPos, io.SeekStart)
+	if err != nil {
+		return 0, err
+	}
+
+	return uint64(size), nil
+}
+
+func totalSamples(tracks []*Track) int {
+	n := 0
+	for _, t := range tracks {
+		n += len(t.Samples)
+	}
+	return n
+}
+
+func boundedExpand(h *amp4.ReadHandle) ([]any, error) {
+	if len(h.Path) >= 20 {
+		return nil, fmt.Errorf("maximum MP4 box depth exceeded")
+	}
+
+	return h.Expand()
 }
 
 // Presentation is timed sequence of video/audio samples.
@@ -66,11 +99,16 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 	var curChunks []*chunk
 	var curSampleSizes []uint32
 
-	_, err := amp4.ReadBoxStructure(r, func(h *amp4.ReadHandle) (any, error) {
+	fileSize, err := readerSize(r)
+	if err != nil {
+		return err
+	}
+
+	_, err = amp4.ReadBoxStructure(r, func(h *amp4.ReadHandle) (any, error) {
 		if state == readingCodec {
-			ret, err := codecBoxesReader.Read(h)
-			if err != nil {
-				if errors.Is(err, imp4.ErrReadEnded) {
+			ret, err2 := codecBoxesReader.Read(h)
+			if err2 != nil {
+				if errors.Is(err2, imp4.ErrReadEnded) {
 					if codecBoxesReader.Codec != nil {
 						curTrack.Codec = codecBoxesReader.Codec
 					} else {
@@ -78,7 +116,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 					}
 					state = waitingSamples
 				} else {
-					return nil, err
+					return nil, err2
 				}
 			} else {
 				return ret, nil
@@ -99,7 +137,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingMvhd
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "mvhd":
 			if state != waitingMvhd {
@@ -107,11 +145,15 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingTrak
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "trak":
 			if state != waitingTrak && (state != waitingSampleProps || !stcoReceived) {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
+			}
+
+			if len(p.Tracks) >= maxTracks {
+				return nil, fmt.Errorf("too many tracks")
 			}
 
 			curTrack = &Track{}
@@ -121,16 +163,16 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			state = waitingTkhd
 			stszReceived = false
 			stcoReceived = false
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "tkhd":
 			if state != waitingTkhd {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err := h.ReadPayload()
-			if err != nil {
-				return nil, err
+			box, _, err2 := h.ReadPayload()
+			if err2 != nil {
+				return nil, err2
 			}
 			tkhd := box.(*amp4.Tkhd)
 
@@ -143,7 +185,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingElst
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "elst":
 			if state != waitingElst {
@@ -159,16 +201,16 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			state = waitingMdhd
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "mdhd":
 			if state != waitingMdhd {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err := h.ReadPayload()
-			if err != nil {
-				return nil, err
+			box, _, err2 := h.ReadPayload()
+			if err2 != nil {
+				return nil, err2
 			}
 			mdhd := box.(*amp4.Mdhd)
 
@@ -186,7 +228,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "stsd":
 			if state != waitingStsd {
@@ -195,21 +237,24 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 
 			codecBoxesReader = &imp4.CodecBoxesReader{}
 			state = readingCodec
-			return h.Expand()
+			return boundedExpand(h)
 
 		case "stts":
 			if state != waitingSamples {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err := h.ReadPayload()
-			if err != nil {
-				return nil, err
+			box, _, err2 := h.ReadPayload()
+			if err2 != nil {
+				return nil, err2
 			}
 			stts := box.(*amp4.Stts)
 
+			total := uint64(totalSamples(p.Tracks))
+
 			for _, entry := range stts.Entries {
-				if (len(curTrack.Samples) + int(entry.SampleCount)) > maxSamples {
+				total += uint64(entry.SampleCount)
+				if total > maxSamples {
 					return nil, fmt.Errorf("max samples reached")
 				}
 
@@ -243,9 +288,9 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err := h.ReadPayload()
-			if err != nil {
-				return nil, err
+			box, _, err2 := h.ReadPayload()
+			if err2 != nil {
+				return nil, err2
 			}
 			stss := box.(*amp4.Stss)
 
@@ -254,7 +299,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 			for _, number := range stss.SampleNumber {
-				if int(number-1) >= len(curTrack.Samples) {
+				if number == 0 || uint64(number) > uint64(len(curTrack.Samples)) {
 					return nil, fmt.Errorf("invalid stss")
 				}
 				curTrack.Samples[number-1].IsNonSyncSample = false
@@ -265,9 +310,9 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err := h.ReadPayload()
-			if err != nil {
-				return nil, err
+			box, _, err2 := h.ReadPayload()
+			if err2 != nil {
+				return nil, err2
 			}
 			ctts := box.(*amp4.Ctts)
 
@@ -289,9 +334,9 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err := h.ReadPayload()
-			if err != nil {
-				return nil, err
+			box, _, err2 := h.ReadPayload()
+			if err2 != nil {
+				return nil, err2
 			}
 			stsc := box.(*amp4.Stsc)
 
@@ -314,7 +359,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 						chunkCount = uint32(remaining / int(entry.SamplesPerChunk))
 					}
 
-					if (len(curChunks) + int(chunkCount)) > maxChunks {
+					if (uint64(len(curChunks)) + uint64(chunkCount)) > uint64(len(curTrack.Samples)) {
 						return nil, fmt.Errorf("invalid stsc")
 					}
 
@@ -337,9 +382,9 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err := h.ReadPayload()
-			if err != nil {
-				return nil, err
+			box, _, err2 := h.ReadPayload()
+			if err2 != nil {
+				return nil, err2
 			}
 			stsz := box.(*amp4.Stsz)
 
@@ -363,9 +408,9 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err := h.ReadPayload()
-			if err != nil {
-				return nil, err
+			box, _, err2 := h.ReadPayload()
+			if err2 != nil {
+				return nil, err2
 			}
 			stco := box.(*amp4.Stco)
 
@@ -380,30 +425,30 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			i := 0
 
 			for _, chunk := range curChunks {
-				off := chunk.offset
+				off := uint64(chunk.offset)
 
 				for range chunk.sampleCount {
 					sampleSize := curSampleSizes[i]
 					sampleOffset := off
 
-					if sampleSize == 0 {
+					if sampleSize == 0 || sampleOffset > fileSize || uint64(sampleSize) > fileSize-sampleOffset {
 						return nil, fmt.Errorf("invalid sample size")
 					}
 
 					curTrack.Samples[i].PayloadSize = sampleSize
 
 					curTrack.Samples[i].GetPayload = func() ([]byte, error) {
-						_, err2 := r.Seek(int64(sampleOffset), io.SeekStart)
-						if err2 != nil {
-							return nil, err2
+						_, err3 := r.Seek(int64(sampleOffset), io.SeekStart)
+						if err3 != nil {
+							return nil, err3
 						}
 
 						buf := make([]byte, sampleSize)
-						_, err2 = io.ReadFull(r, buf)
-						return buf, err2
+						_, err3 = io.ReadFull(r, buf)
+						return buf, err3
 					}
 
-					off += sampleSize
+					off += uint64(sampleSize)
 					i++
 				}
 			}
@@ -590,7 +635,9 @@ func (p *Presentation) marshalFtypAndMoov(w io.Writer) error {
 func (p *Presentation) marshalMdat(w io.Writer, dataSize uint32, sortedSamples []*Sample) error {
 	mdatSize := uint32(8) + dataSize
 
-	_, err := w.Write([]byte{byte(mdatSize >> 24), byte(mdatSize >> 16), byte(mdatSize >> 8), byte(mdatSize)})
+	var buf [4]byte
+	binary.BigEndian.PutUint32(buf[:], mdatSize)
+	_, err := w.Write(buf[:])
 	if err != nil {
 		return err
 	}

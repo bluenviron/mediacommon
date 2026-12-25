@@ -2,12 +2,14 @@ package fmp4_test
 
 import (
 	"bytes"
+	"encoding/binary"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4"
-	"github.com/bluenviron/mediacommon/v2/pkg/formats/fmp4/seekablebuffer"
+	"github.com/bluenviron/mediacommon/v2/pkg/seekablebuffer"
 )
 
 var casesParts = []struct {
@@ -342,6 +344,170 @@ func TestPartsUnmarshalTfdtV0(t *testing.T) {
 	require.Equal(t, expected, parts)
 }
 
+func TestPartsUnmarshalFirstSampleFlags(t *testing.T) {
+	enc := []byte{
+		0, 0, 0, 120, 'm', 'o', 'o', 'f',
+		0, 0, 0, 16, 'm', 'f', 'h', 'd',
+		0, 0, 0, 0, 0, 0, 0, 1,
+		0, 0, 0, 96, 't', 'r', 'a', 'f',
+		// tfhd: one-byte samples, non-sync by default
+		0, 0, 0, 24, 't', 'f', 'h', 'd',
+		0, 2, 0, 0x30, 0, 0, 0, 1,
+		0, 0, 0, 1, 1, 1, 0, 0,
+		0, 0, 0, 16, 't', 'f', 'd', 't',
+		0, 0, 0, 0, 0, 0, 0, 0,
+		// Each trun starts with a sync sample, even with zero first_sample_flags.
+		0, 0, 0, 24, 't', 'r', 'u', 'n',
+		0, 0, 0, 5, 0, 0, 0, 2,
+		0, 0, 0, 128, 2, 0, 0, 0,
+		0, 0, 0, 24, 't', 'r', 'u', 'n',
+		0, 0, 0, 5, 0, 0, 0, 2,
+		0, 0, 0, 130, 0, 0, 0, 0,
+		0, 0, 0, 12, 'm', 'd', 'a', 't',
+		1, 2, 3, 4,
+	}
+
+	var parts fmp4.Parts
+	require.NoError(t, parts.Unmarshal(enc))
+	require.Equal(t, []*fmp4.Sample{
+		{Payload: []byte{1}},
+		{Payload: []byte{2}, IsNonSyncSample: true},
+		{Payload: []byte{3}},
+		{Payload: []byte{4}, IsNonSyncSample: true},
+	}, parts[0].Tracks[0].Samples)
+}
+
+func TestPartsUnmarshalTrunTooManySamples(t *testing.T) {
+	for _, ca := range []struct {
+		name string
+		trun []byte
+	}{
+		{
+			"normal header",
+			[]byte{
+				0x00, 0x00, 0x00, 0x10, 0x74, 0x72, 0x75, 0x6e,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x86, 0xa0,
+			},
+		},
+		{
+			"largesize header",
+			[]byte{
+				0x00, 0x00, 0x00, 0x01, 0x74, 0x72, 0x75, 0x6e,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x86, 0xa0,
+			},
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			traf := []byte{
+				0x00, 0x00, 0x00, 0x10, 0x74, 0x66, 0x68, 0x64,
+				0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x00, 0x00, 0x10, 0x74, 0x66, 0x64, 0x74,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x5f, 0x90,
+			}
+			traf = append(traf, ca.trun...)
+
+			trafSize := 8 + len(traf)
+			moofSize := 8 + 16 + trafSize
+
+			enc := []byte{
+				0x00, 0x00, 0x00, 0x00, 0x6d, 0x6f, 0x6f, 0x66,
+				0x00, 0x00, 0x00, 0x10, 0x6d, 0x66, 0x68, 0x64,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04,
+				0x00, 0x00, 0x00, 0x00, 0x74, 0x72, 0x61, 0x66,
+			}
+			binary.BigEndian.PutUint32(enc, uint32(moofSize))
+			binary.BigEndian.PutUint32(enc[24:], uint32(trafSize))
+			enc = append(enc, traf...)
+			enc = append(enc, 0x00, 0x00, 0x00, 0x0a, 0x6d, 0x64, 0x61, 0x74, 0x01, 0x02)
+
+			var parts fmp4.Parts
+			err := parts.Unmarshal(enc)
+			require.EqualError(t, err, "sample count (100000) exceeds maximum (28800)")
+		})
+	}
+}
+
+func TestInitUnmarshalTooManyTracks(t *testing.T) {
+	var init fmp4.Init
+	for i := range 65 {
+		init.Tracks = append(init.Tracks, &fmp4.InitTrack{
+			ID:        i + 1,
+			TimeScale: 90000,
+			Codec:     testVideoTrack,
+		})
+	}
+
+	var buf seekablebuffer.Buffer
+	err := init.Marshal(&buf)
+	require.NoError(t, err)
+
+	var dec fmp4.Init
+	err = dec.Unmarshal(bytes.NewReader(buf.Bytes()))
+	require.EqualError(t, err, "too many tracks")
+}
+
+func TestPartsUnmarshalTooManyTracks(t *testing.T) {
+	var part fmp4.Part
+	for i := range 65 {
+		part.Tracks = append(part.Tracks, &fmp4.PartTrack{
+			ID: i + 1,
+			Samples: []*fmp4.Sample{{
+				Duration: 30,
+				Payload:  []byte{1},
+			}},
+		})
+	}
+
+	var buf seekablebuffer.Buffer
+	err := fmp4.Parts{&part}.Marshal(&buf)
+	require.NoError(t, err)
+
+	var dec fmp4.Parts
+	err = dec.Unmarshal(buf.Bytes())
+	require.EqualError(t, err, "too many tracks")
+}
+
+func TestPartsUnmarshalTooManySamplesPerPart(t *testing.T) {
+	const mdatSize = 5 * 120 * 60
+
+	header := []byte{
+		// moof
+		0, 0, 0, 168, 'm', 'o', 'o', 'f',
+		// mfhd
+		0, 0, 0, 16, 'm', 'f', 'h', 'd',
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+		// traf
+		0, 0, 0, 144, 't', 'r', 'a', 'f',
+		// tfhd, with default sample size
+		0, 0, 0, 20, 't', 'f', 'h', 'd',
+		0, 0, 0, 0x10,
+		0, 0, 0, 1,
+		0, 0, 0, 1,
+		// tfdt
+		0, 0, 0, 16, 't', 'f', 'd', 't',
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+	}
+
+	trun := []byte{
+		// trun, with data offset pointing to mdat
+		0, 0, 0, 20, 't', 'r', 'u', 'n',
+		0, 0, 0, 1,
+		0, 0, 0x1c, 0x20,
+		0, 0, 0, 176,
+	}
+
+	mdatHeader := []byte{0, 0, 0x8c, 0xa8, 'm', 'd', 'a', 't'}
+
+	enc := slices.Concat(header, slices.Repeat(trun, 5), mdatHeader, make([]byte, mdatSize))
+
+	var dec fmp4.Parts
+	err := dec.Unmarshal(enc)
+	require.EqualError(t, err, "sample count (36000) exceeds maximum (28800)")
+}
+
 func FuzzPartsUnmarshal(f *testing.F) {
 	for _, ca := range casesParts {
 		f.Add(ca.enc)
@@ -390,6 +556,29 @@ func BenchmarkPartsMarshal(b *testing.B) {
 			Payload:  bytes.Repeat([]byte{1}, 16),
 		}
 	}
+
+	for b.Loop() {
+		var buf seekablebuffer.Buffer
+		parts.Marshal(&buf) //nolint:errcheck
+	}
+}
+
+func BenchmarkPartsMarshalLargePayloads(b *testing.B) {
+	parts := fmp4.Parts{{
+		Tracks: []*fmp4.PartTrack{{
+			ID:      1,
+			Samples: make([]*fmp4.Sample, 100),
+		}},
+	}}
+
+	for i := range parts[0].Tracks[0].Samples {
+		parts[0].Tracks[0].Samples[i] = &fmp4.Sample{
+			Duration: 90000,
+			Payload:  bytes.Repeat([]byte{1}, 64*1024),
+		}
+	}
+
+	b.ReportAllocs()
 
 	for b.Loop() {
 		var buf seekablebuffer.Buffer

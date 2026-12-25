@@ -13,12 +13,13 @@ const (
 		(max_size(first_mb_in_slice) + max_size(slice_type) + max_size(pic_parameter_set_id) +
 		max_size(frame_num) + max_size(pic_order_cnt_lsb)) * 4 / 3 =
 		(3 * max_size(golomb) + (max(Log2MaxFrameNumMinus4) + 4) / 8 + (max(Log2MaxPicOrderCntLsbMinus4) + 4) / 8) * 4 / 3 =
-		(3 * 4 + 2 + 2) * 4 / 3 = 22
+		(3 * 4 + 2 + 2) * 4 / 3 = 22,
+		plus colour_plane_id (2 bits) and field_pic_flag (1 bit): 23
 	*/
-	maxBytesToGetPOC = 22
+	maxBytesToGetPOC = 23
 )
 
-func getPictureOrderCount(buf []byte, sps *SPS, idr bool) (uint32, uint32, error) {
+func parseSliceHeaderPrefix(buf []byte, sps *SPS) ([]byte, int, error) {
 	buf = buf[1:]
 	lb := min(len(buf), maxBytesToGetPOC)
 
@@ -27,37 +28,74 @@ func getPictureOrderCount(buf []byte, sps *SPS, idr bool) (uint32, uint32, error
 
 	_, err := bits.ReadGolombUnsigned(buf, &pos) // first_mb_in_slice
 	if err != nil {
-		return 0, 0, err
+		return nil, 0, err
 	}
 
 	_, err = bits.ReadGolombUnsigned(buf, &pos) // slice_type
 	if err != nil {
-		return 0, 0, err
+		return nil, 0, err
 	}
 
 	_, err = bits.ReadGolombUnsigned(buf, &pos) // pic_parameter_set_id
 	if err != nil {
-		return 0, 0, err
+		return nil, 0, err
 	}
 
-	frameNum, err := bits.ReadBits(buf, &pos, int(sps.Log2MaxFrameNumMinus4+4))
+	if sps.SeparateColourPlaneFlag {
+		_, err = bits.ReadBits(buf, &pos, 2) // colour_plane_id
+		if err != nil {
+			return nil, 0, err
+		}
+	}
+
+	_, err = bits.ReadBits(buf, &pos, int(sps.Log2MaxFrameNumMinus4+4)) // frame_num
 	if err != nil {
-		return 0, 0, err
+		return nil, 0, err
+	}
+
+	return buf, pos, nil
+}
+
+func parseFieldPicFlag(buf []byte, sps *SPS) (bool, error) {
+	if sps.FrameMbsOnlyFlag {
+		return false, nil
+	}
+
+	buf, pos, err := parseSliceHeaderPrefix(buf, sps)
+	if err != nil {
+		return false, err
+	}
+
+	return bits.ReadFlag(buf, &pos) // field_pic_flag
+}
+
+// this assumes that field_pic_flag is false.
+func parsePictureOrderCount(buf []byte, sps *SPS, idr bool) (uint32, error) {
+	buf, pos, err := parseSliceHeaderPrefix(buf, sps)
+	if err != nil {
+		return 0, err
+	}
+
+	if !sps.FrameMbsOnlyFlag {
+		_, err = bits.ReadFlag(buf, &pos) // field_pic_flag
+		if err != nil {
+			return 0, err
+		}
 	}
 
 	if idr {
 		_, err = bits.ReadGolombUnsigned(buf, &pos) // idr_pic_id
 		if err != nil {
-			return 0, 0, err
+			return 0, err
 		}
 	}
 
 	picOrderCntLsb, err := bits.ReadBits(buf, &pos, int(sps.Log2MaxPicOrderCntLsbMinus4+4))
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
 
-	return uint32(picOrderCntLsb), uint32(frameNum), nil
+	return uint32(picOrderCntLsb), nil
 }
 
 func pictureOrderCountDiff(a uint32, b uint32, sps *SPS) int32 {
@@ -69,31 +107,14 @@ func pictureOrderCountDiff(a uint32, b uint32, sps *SPS) int32 {
 	return int32(d)
 }
 
-func frameNumDiff(a uint32, b uint32, sps *SPS) int32 {
-	maxVal := uint32(1 << (sps.Log2MaxFrameNumMinus4 + 4))
-	d := (a - b) & (maxVal - 1)
-	if d > (maxVal / 2) {
-		return int32(d) - int32(maxVal)
-	}
-	return int32(d)
-}
-
-// frame_num of the picture that follows the given one, if no picture is lost.
-// frame_num is increased after reference pictures only.
-func frameNumAfter(nalu []byte, frameNum uint32, sps *SPS) uint32 {
-	if (nalu[0] & 0x60) == 0 { // nal_ref_idc
-		return frameNum
-	}
-	return (frameNum + 1) & ((1 << (sps.Log2MaxFrameNumMinus4 + 4)) - 1)
-}
-
 // DTSExtractor computes DTS from PTS.
 type DTSExtractor struct {
-	sps             []byte
-	spsp            *SPS
-	prevDTSFilled   bool
-	prevDTS         int64
-	randomReceived  bool
+	sps           []byte
+	spsp          *SPS
+	prevDTSFilled bool
+	prevDTS       int64
+
+	pocInitialized  bool
 	expectedPOC     uint32
 	reorderedFrames int
 	pause           int
@@ -101,8 +122,6 @@ type DTSExtractor struct {
 	pocIncrement    int
 	prevPOC         uint32
 	prevPrevPOC     uint32
-	idrPOC          uint32
-	nextFrameNum    uint32
 }
 
 // Initialize initializes a DTSExtractor.
@@ -117,6 +136,17 @@ func NewDTSExtractor() *DTSExtractor {
 	d := &DTSExtractor{}
 	d.Initialize()
 	return d
+}
+
+func (d *DTSExtractor) resetPOCState() {
+	d.pocInitialized = false
+	d.expectedPOC = 0
+	d.reorderedFrames = 0
+	d.pause = 0
+	d.auCount = 0
+	d.pocIncrement = 2
+	d.prevPOC = 0
+	d.prevPrevPOC = 0
 }
 
 func (d *DTSExtractor) extractInner(au [][]byte, pts int64) (int64, bool, error) {
@@ -139,18 +169,7 @@ outer:
 				}
 				d.sps = nalu
 				d.spsp = &spsp
-
-				// reset state
-				d.randomReceived = false
-				d.expectedPOC = 0
-				d.reorderedFrames = 0
-				d.pause = 0
-				d.auCount = 0
-				d.pocIncrement = 2
-				d.prevPOC = 0
-				d.prevPrevPOC = 0
-				d.idrPOC = 0
-				d.nextFrameNum = 0
+				d.resetPOCState()
 			}
 
 		case NALUTypeIDR:
@@ -177,15 +196,38 @@ outer:
 		return 0, false, fmt.Errorf("SPS not received yet")
 	}
 
-	if d.spsp.PicOrderCntType == 2 || !d.spsp.FrameMbsOnlyFlag {
+	switch d.spsp.PicOrderCntType {
+	case 2:
 		return pts, false, nil
-	}
 
-	if d.spsp.PicOrderCntType == 1 {
+	case 1:
 		return 0, false, fmt.Errorf("pic_order_cnt_type = 1 is not supported yet")
 	}
 
-	if !d.randomReceived && idr == nil && (pictureBeforeSEIFound || !seiRecoveryPoint || nonIDR == nil) {
+	// Interlaced streams (frame_mbs_only_flag = 0).
+	// They can carry frame pictures and field pictures.
+	// Frame pictures carry a frame POC and are handled like progressive ones.
+	// Field pictures are not parsed yet and keep the historical behavior (DTS = PTS).
+	if !d.spsp.FrameMbsOnlyFlag && (idr != nil || nonIDR != nil) {
+		slice := idr
+		if slice == nil {
+			slice = nonIDR
+		}
+
+		isField, err := parseFieldPicFlag(slice, d.spsp)
+		if err != nil {
+			return 0, false, err
+		}
+
+		if isField {
+			if idr != nil {
+				d.resetPOCState()
+			}
+			return pts, false, nil
+		}
+	}
+
+	if !d.pocInitialized && idr == nil && (pictureBeforeSEIFound || !seiRecoveryPoint || nonIDR == nil) {
 		return 0, false, fmt.Errorf("random access frame not received yet")
 	}
 
@@ -193,38 +235,11 @@ outer:
 
 	switch {
 	case idr != nil:
-		var frameNum uint32
 		var err error
-		d.expectedPOC, frameNum, err = getPictureOrderCount(idr, d.spsp, true)
+		d.expectedPOC, err = parsePictureOrderCount(idr, d.spsp, true)
 		if err != nil {
 			return 0, false, err
 		}
-
-		d.idrPOC = d.expectedPOC
-		d.nextFrameNum = frameNumAfter(idr, frameNum, d.spsp)
-
-		if d.pocIncrement == 2 {
-			if (d.expectedPOC % 2) != 0 {
-				d.pocIncrement = 1
-			}
-
-			d.auCount = 1
-			d.prevPrevPOC = 0
-			d.prevPOC = d.expectedPOC
-		}
-
-		ptsDTSDiff = 0
-
-	case nonIDR != nil && seiRecoveryPoint && !pictureBeforeSEIFound:
-		// Like CRA in H265: initialize state from first frame after recovery point
-		var frameNum uint32
-		var err error
-		d.expectedPOC, frameNum, err = getPictureOrderCount(nonIDR, d.spsp, false)
-		if err != nil {
-			return 0, false, err
-		}
-
-		d.nextFrameNum = frameNumAfter(nonIDR, frameNum, d.spsp)
 
 		if d.pocIncrement == 2 {
 			if (d.expectedPOC % 2) != 0 {
@@ -239,67 +254,66 @@ outer:
 		ptsDTSDiff = 0
 
 	case nonIDR != nil:
-		poc, frameNum, err := getPictureOrderCount(nonIDR, d.spsp, false)
-		if err != nil {
-			return 0, false, err
-		}
-
-		// frame_num never decreases inside a coded video sequence,
-		// therefore a decrease means that the IDR that started a new sequence was lost.
-		// The lost IDR is assumed to have the same POC as the previous one.
-		if frameNumDiff(frameNum, d.nextFrameNum, d.spsp) < 0 &&
-			pictureOrderCountDiff(poc, d.expectedPOC, d.spsp) < 0 {
-			d.expectedPOC = d.idrPOC
-			d.nextFrameNum = 1 // frame_num after an IDR
-		}
-
-		// frame_num increases by one after every reference picture,
-		// therefore a value greater than the expected one means that reference pictures were lost.
-		// Skip their POCs, without exceeding the gap that is visible in POC.
-		if lost := int(frameNumDiff(frameNum, d.nextFrameNum, d.spsp)); lost > 0 {
-			gap := int(pictureOrderCountDiff(poc, d.expectedPOC+uint32(d.pocIncrement), d.spsp)) / d.pocIncrement
-			if lost = min(lost, gap); lost > 0 {
-				d.expectedPOC += uint32(lost * d.pocIncrement)
-				d.expectedPOC &= ((1 << (d.spsp.Log2MaxPicOrderCntLsbMinus4 + 4)) - 1)
+		if seiRecoveryPoint && !pictureBeforeSEIFound {
+			// Like CRA in H265: initialize state from first frame after recovery point
+			var err error
+			d.expectedPOC, err = parsePictureOrderCount(nonIDR, d.spsp, false)
+			if err != nil {
+				return 0, false, err
 			}
-		}
 
-		d.nextFrameNum = frameNumAfter(nonIDR, frameNum, d.spsp)
-
-		if d.auCount < 5 && d.pocIncrement == 2 {
-			if (poc % 2) != 0 {
-				d.pocIncrement = 1
-				d.expectedPOC /= 2
-
-				if d.reorderedFrames != 0 {
-					increase := d.reorderedFrames
-					if (d.reorderedFrames + increase) > maxReorderedFrames {
-						return 0, false, fmt.Errorf("too many reordered frames (%d)", d.reorderedFrames+increase)
-					}
-
-					d.reorderedFrames += increase
-					d.pause += increase
+			if d.pocIncrement == 2 {
+				if (d.expectedPOC % 2) != 0 {
+					d.pocIncrement = 1
 				}
-			} else if d.auCount >= 2 && (poc%4) == 0 && poc == (d.prevPOC+4) && d.prevPOC == (d.prevPrevPOC+4) {
-				d.pocIncrement = 4
-				d.expectedPOC *= 2
+
+				d.auCount = 1
+				d.prevPrevPOC = 0
+				d.prevPOC = d.expectedPOC
 			}
 
-			d.auCount++
-			d.prevPrevPOC = d.prevPOC
-			d.prevPOC = poc
+			ptsDTSDiff = 0
+		} else {
+			poc, err := parsePictureOrderCount(nonIDR, d.spsp, false)
+			if err != nil {
+				return 0, false, err
+			}
+
+			if d.auCount < 5 && d.pocIncrement == 2 {
+				if (poc % 2) != 0 {
+					d.pocIncrement = 1
+					d.expectedPOC /= 2
+
+					if d.reorderedFrames != 0 {
+						increase := d.reorderedFrames
+						if (d.reorderedFrames + increase) > maxReorderedFrames {
+							return 0, false, fmt.Errorf("too many reordered frames (%d)", d.reorderedFrames+increase)
+						}
+
+						d.reorderedFrames += increase
+						d.pause += increase
+					}
+				} else if d.auCount >= 2 && (poc%4) == 0 && poc == (d.prevPOC+4) && d.prevPOC == (d.prevPrevPOC+4) {
+					d.pocIncrement = 4
+					d.expectedPOC *= 2
+				}
+
+				d.auCount++
+				d.prevPrevPOC = d.prevPOC
+				d.prevPOC = poc
+			}
+
+			d.expectedPOC += uint32(d.pocIncrement)
+			d.expectedPOC &= ((1 << (d.spsp.Log2MaxPicOrderCntLsbMinus4 + 4)) - 1)
+
+			ptsDTSDiff = int(pictureOrderCountDiff(poc, d.expectedPOC, d.spsp)) / d.pocIncrement
 		}
-
-		d.expectedPOC += uint32(d.pocIncrement)
-		d.expectedPOC &= ((1 << (d.spsp.Log2MaxPicOrderCntLsbMinus4 + 4)) - 1)
-
-		ptsDTSDiff = int(pictureOrderCountDiff(poc, d.expectedPOC, d.spsp)) / d.pocIncrement
 
 	default:
 		return 0, false, fmt.Errorf("access unit doesn't contain an IDR or non-IDR NALU")
 	}
 
-	d.randomReceived = true
+	d.pocInitialized = true
 	ptsDTSDiff += d.reorderedFrames
 
 	switch {

@@ -1,6 +1,7 @@
 package jpeg //nolint:revive
 
 import (
+	"encoding/binary"
 	"fmt"
 )
 
@@ -8,16 +9,23 @@ import (
 type QuantizationTable struct {
 	ID        uint8
 	Precision uint8
-	Data      []byte
+
+	// guaranteed to contain at least 1 byte.
+	Data []byte
 }
 
 // DefineQuantizationTable is a DQT marker.
 type DefineQuantizationTable struct {
+	// guaranteed to contain at least 1 table.
 	Tables []QuantizationTable
 }
 
 // Unmarshal decodes the marker.
 func (m *DefineQuantizationTable) Unmarshal(buf []byte) error {
+	if len(buf) == 0 {
+		return fmt.Errorf("no tables")
+	}
+
 	for len(buf) != 0 {
 		id := buf[0] & 0x0F
 		precision := buf[0] >> 4
@@ -50,7 +58,7 @@ func (m DefineQuantizationTable) Marshal(buf []byte) []byte {
 	for _, t := range m.Tables {
 		s += 1 + len(t.Data)
 	}
-	buf = append(buf, []byte{byte(s >> 8), byte(s)}...)
+	buf = binary.BigEndian.AppendUint16(buf, uint16(s))
 
 	for _, t := range m.Tables {
 		buf = append(buf, []byte{t.ID}...)

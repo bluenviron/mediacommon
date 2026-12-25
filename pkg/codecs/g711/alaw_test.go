@@ -27,3 +27,23 @@ func TestAlawMarshal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte{0xc5, 0xfd, 0xe1}, enc)
 }
+
+func FuzzAlawUnmarshal(f *testing.F) {
+	f.Add([]byte{})
+
+	samples := make([]byte, 256)
+	for i := range samples {
+		samples[i] = byte(i)
+	}
+	f.Add(samples)
+
+	f.Fuzz(func(t *testing.T, b []byte) {
+		var dec g711.Alaw
+		dec.Unmarshal(b)
+		require.Len(t, dec, 2*len(b))
+
+		enc, err := dec.Marshal()
+		require.NoError(t, err)
+		require.Equal(t, b, enc)
+	})
+}

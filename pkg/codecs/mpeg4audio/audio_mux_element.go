@@ -21,6 +21,7 @@ type AudioMuxElement struct {
 	UseSameStreamMux bool
 
 	// Payloads. Indexes are: subframe, program, layer.
+	// guaranteed to contain at least 1 byte per subframe/program/layer.
 	Payloads [][][][]byte
 }
 

@@ -1,6 +1,7 @@
 package mpegts
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/asticode/go-astits"
@@ -14,6 +15,7 @@ import (
 
 const (
 	opusIdentifier = 'O'<<24 | 'p'<<16 | 'u'<<8 | 's'
+	bssdIdentifier = 'B'<<24 | 'S'<<16 | 'S'<<8 | 'D'
 	klvaIdentifier = 'K'<<24 | 'L'<<16 | 'V'<<8 | 'A'
 )
 
@@ -25,7 +27,41 @@ const (
 	metadataApplicationFormatStillImageOnDemand = 0x0103
 )
 
+// adtsWholeFramesLen returns the length of the part of buf that is made of whole ADTS frames.
+// What follows is the start of a frame that ends in one of the next PES packets.
+// If buf is not a valid ADTS stream, its entire length is returned,
+// in order to let ADTSPackets.Unmarshal report the error.
+func adtsWholeFramesLen(buf []byte) int {
+	pos := 0
+
+	for pos < len(buf) {
+		if buf[pos] != 0xff || ((len(buf)-pos) >= 2 && (buf[pos+1]>>4) != 0x0f) {
+			return len(buf)
+		}
+
+		// the frame length is not available yet
+		if (len(buf) - pos) < 6 {
+			break
+		}
+
+		frameLen := int(uint16(buf[pos+3]&0x03)<<11 | binary.BigEndian.Uint16(buf[pos+4:])>>5)
+		if frameLen < 7 {
+			return len(buf)
+		}
+
+		if (len(buf) - pos) < frameLen {
+			break
+		}
+
+		pos += frameLen
+	}
+
+	return pos
+}
+
 func findMPEG4AudioConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.AudioSpecificConfig, error) {
+	var buf []byte
+
 	for {
 		data, err := dem.nextData()
 		if err != nil {
@@ -36,8 +72,15 @@ func findMPEG4AudioConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.AudioSpec
 			continue
 		}
 
+		// a frame can span PES packets
+		buf = append(buf, data.PES.Data...)
+		n := adtsWholeFramesLen(buf)
+		if n == 0 {
+			continue
+		}
+
 		var adtsPkts mpeg4audio.ADTSPackets
-		err = adtsPkts.Unmarshal(data.PES.Data)
+		err = adtsPkts.Unmarshal(buf[:n])
 		if err != nil {
 			return nil, fmt.Errorf("unable to decode ADTS: %w", err)
 		}
@@ -52,6 +95,8 @@ func findMPEG4AudioConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.AudioSpec
 	}
 }
 
+// the configuration is not sent with every element and the stream might have been joined between two of them,
+// therefore elements without a configuration are skipped.
 func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.StreamMuxConfig, error) {
 	for {
 		data, err := dem.nextData()
@@ -74,6 +119,9 @@ func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.Strea
 			ame.MuxConfigPresent = true
 			err = ame.Unmarshal(element)
 			if err != nil {
+				if err.Error() == "no StreamMuxConfig available" {
+					continue
+				}
 				return nil, fmt.Errorf("unable to decode LATM: %w", err)
 			}
 
@@ -81,6 +129,30 @@ func findMPEG4AudioLATMConfig(dem *robustDemuxer, pid uint16) (*mpeg4audio.Strea
 				return ame.StreamMuxConfig, nil
 			}
 		}
+	}
+}
+
+func findSMPTE302MCodec(dem *robustDemuxer, pid uint16) (*codecs.SMPTE302M, error) {
+	for {
+		data, err := dem.nextData()
+		if err != nil {
+			return nil, err
+		}
+
+		if data.PES == nil || data.PID != pid {
+			continue
+		}
+
+		var pkt substructs.SMPTE302MPacket
+		err = pkt.Unmarshal(data.PES.Data)
+		if err != nil {
+			return nil, fmt.Errorf("unable to decode SMPTE 302M: %w", err)
+		}
+
+		return &codecs.SMPTE302M{
+			BitDepth:     pkt.BitDepth,
+			ChannelCount: pkt.ChannelCount,
+		}, nil
 	}
 }
 
@@ -279,6 +351,9 @@ func findCodec(dem *robustDemuxer, es *astits.PMTElementaryStream) (codecs.Codec
 					ChannelCount: desc.ChannelCount(), //nolint:staticcheck
 				}, nil
 
+			case bssdIdentifier:
+				return findSMPTE302MCodec(dem, es.ElementaryPID)
+
 			case klvaIdentifier:
 				return &codecs.KLV{
 					Synchronous: false,
@@ -370,8 +445,9 @@ type Track struct {
 	// Codec.
 	Codec codecs.Codec
 
-	isLeading  bool // Writer-only
-	mp3Checked bool // Writer-only
+	isLeading         bool // Writer-only
+	mp3Checked        bool // Writer-only
+	smpte302mBlockPos int  // Writer-only
 }
 
 func (t *Track) unmarshal(dem *robustDemuxer, es *astits.PMTElementaryStream) error {
@@ -462,6 +538,23 @@ func (t Track) marshal() (*astits.PMTElementaryStream, error) {
 						// follow it, starting with channel_config_code.
 						Tag:     0x80,
 						Unknown: &enc,
+					},
+				},
+			},
+		}
+
+	case *codecs.SMPTE302M:
+		es = &astits.PMTElementaryStream{
+			ElementaryPID: t.PID,
+			StreamType:    astits.StreamTypePrivateData,
+			ElementaryStreamDescriptors: []*astits.Descriptor{
+				{
+					// Length must be different than zero.
+					// https://github.com/asticode/go-astits/blob/7c2bf6b71173d24632371faa01f28a9122db6382/descriptor.go#L2146-L2148
+					Length: 1,
+					Tag:    astits.DescriptorTagRegistration,
+					Registration: &astits.DescriptorRegistration{
+						FormatIdentifier: bssdIdentifier,
 					},
 				},
 			},

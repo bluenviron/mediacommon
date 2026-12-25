@@ -1,6 +1,7 @@
 package mp4
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	amp4 "github.com/abema/go-mp4"
@@ -137,6 +138,14 @@ func esdsFindDecoderSpecificInfo(descriptors []amp4.Descriptor) []byte {
 	return nil
 }
 
+func boundedExpand(h *amp4.ReadHandle) ([]any, error) {
+	if len(h.Path) >= 20 {
+		return nil, fmt.Errorf("maximum MP4 box depth exceeded")
+	}
+
+	return h.Expand()
+}
+
 type readState int
 
 const (
@@ -191,7 +200,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingAvcC
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "avcC":
 		if r.state != waitingAvcC {
@@ -233,7 +242,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.width = int(vp09.Width)
 		r.height = int(vp09.Height)
 		r.state = waitingVpcC
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "vpcC":
 		if r.state != waitingVpcC {
@@ -262,7 +271,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingHvcC
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "hvcC":
 		if r.state != waitingHvcC {
@@ -300,8 +309,9 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 
 		r.sampleRate = int(mp4a.SampleRate / 65536)
 		r.channelCount = int(mp4a.ChannelCount)
+
 		r.state = waitingAudioEsds
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "av01":
 		if r.state != initial {
@@ -309,7 +319,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingAv1C
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "av1C":
 		if r.state != waitingAv1C {
@@ -338,7 +348,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 
 		r.state = waitingDOps
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "dOps":
 		if r.state != waitingDOps {
@@ -361,16 +371,8 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 		}
 
-		box, _, err := h.ReadPayload()
-		if err != nil {
-			return nil, err
-		}
-		flac := box.(*amp4.AudioSampleEntry)
-
-		r.sampleRate = int(flac.SampleRate / 65536)
-		r.channelCount = int(flac.ChannelCount)
 		r.state = waitingDfLa
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "dfLa":
 		if r.state != waitingDfLa {
@@ -412,7 +414,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.width = int(mp4v.Width)
 		r.height = int(mp4v.Height)
 		r.state = waitingVideoEsds
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "esds":
 		box, _, err := h.ReadPayload()
@@ -486,6 +488,10 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 				r.state = waitingAdditional
 
 			case ObjectTypeIndicationAudioISO11172part3:
+				if r.sampleRate == 0 {
+					return nil, fmt.Errorf("invalid MP4A sample rate: 0")
+				}
+
 				r.Codec = &codecs.MPEG1Audio{
 					SampleRate:   r.sampleRate,
 					ChannelCount: r.channelCount,
@@ -512,9 +518,14 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		ac3 := box.(*amp4.AudioSampleEntry)
 
 		r.sampleRate = int(ac3.SampleRate / 65536)
+		if r.sampleRate == 0 {
+			return nil, fmt.Errorf("invalid AC-3 sample rate: 0")
+		}
+
 		r.channelCount = int(ac3.ChannelCount)
+
 		r.state = waitingDac3
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "dac3":
 		if r.state != waitingDac3 {
@@ -551,9 +562,14 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		eac3 := box.(*amp4.AudioSampleEntry)
 
 		r.sampleRate = int(eac3.SampleRate / 65536)
+		if r.sampleRate == 0 {
+			return nil, fmt.Errorf("invalid E-AC-3 sample rate: 0")
+		}
+
 		r.channelCount = int(eac3.ChannelCount)
+
 		r.state = waitingDec3
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "dec3":
 		if r.state != waitingDec3 {
@@ -592,12 +608,17 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		ac3 := box.(*amp4.AudioSampleEntry)
+		ipcm := box.(*amp4.AudioSampleEntry)
 
-		r.sampleRate = int(ac3.SampleRate / 65536)
-		r.channelCount = int(ac3.ChannelCount)
+		r.sampleRate = int(ipcm.SampleRate / 65536)
+		if r.sampleRate == 0 {
+			return nil, fmt.Errorf("invalid LPCM sample rate: 0")
+		}
+
+		r.channelCount = int(ipcm.ChannelCount)
+
 		r.state = waitingPcmC
-		return h.Expand()
+		return boundedExpand(h)
 
 	case "pcmC":
 		if r.state != waitingPcmC {
@@ -748,16 +769,25 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 			return err
 		}
 
+		// general_constraint_indicator_flags are the 48 bits that follow
+		// general_profile_compatibility_flag in profile_tier_level().
+		// In the SPS RBSP, they are bytes 8-13 (2 bytes of NALU header, 1 byte of
+		// sps_video_parameter_set_id / sps_max_sub_layers_minus1 / sps_temporal_id_nesting_flag,
+		// 1 byte of general_profile_space / general_tier_flag / general_profile_idc,
+		// 4 bytes of general_profile_compatibility_flag).
+		// Length has already been checked by SPS.Unmarshal().
+		var constraintIndicator [6]uint8
+		copy(constraintIndicator[:], h264.EmulationPreventionRemove(codec.SPS)[8:14])
+
 		_, err = w.WriteBox(&amp4.HvcC{ // <hvcC/>
 			ConfigurationVersion:        1,
+			GeneralProfileSpace:         info.H265SPS.ProfileTierLevel.GeneralProfileSpace,
+			GeneralTierFlag:             info.H265SPS.ProfileTierLevel.GeneralTierFlag != 0,
 			GeneralProfileIdc:           info.H265SPS.ProfileTierLevel.GeneralProfileIdc,
 			GeneralProfileCompatibility: info.H265SPS.ProfileTierLevel.GeneralProfileCompatibilityFlag,
-			GeneralConstraintIndicator: [6]uint8{
-				codec.SPS[7], codec.SPS[8], codec.SPS[9],
-				codec.SPS[10], codec.SPS[11], codec.SPS[12],
-			},
-			GeneralLevelIdc: info.H265SPS.ProfileTierLevel.GeneralLevelIdc,
-			Reserved1:       0b1111,
+			GeneralConstraintIndicator:  constraintIndicator,
+			GeneralLevelIdc:             info.H265SPS.ProfileTierLevel.GeneralLevelIdc,
+			Reserved1:                   0b1111,
 			// MinSpatialSegmentationIdc
 			Reserved2: 0b111111,
 			// ParallelismType
@@ -1064,13 +1094,8 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 		// build METADATA_BLOCK_HEADER: is_last=1, block_type=0 (STREAMINFO), length=len(StreamInfo)
-		blockLen := len(enc)
-		header := []byte{
-			0x80, // is_last=1, block_type=0
-			byte(blockLen >> 16),
-			byte(blockLen >> 8),
-			byte(blockLen),
-		}
+		header := make([]byte, 4)
+		binary.BigEndian.PutUint32(header, 0x80000000|uint32(len(enc))&0xFFFFFF)
 
 		_, err = w.WriteBox(&amp4.DfLa{ // <dfLa/>
 			Blocks: append(header, enc...),

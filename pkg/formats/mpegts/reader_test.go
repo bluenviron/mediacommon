@@ -2547,6 +2547,225 @@ func TestReaderDecodeErrors(t *testing.T) {
 	}
 }
 
+func TestReaderMPEG4AudioAcrossPES(t *testing.T) {
+	aus := [][]byte{
+		bytes.Repeat([]byte{1}, 20),
+		bytes.Repeat([]byte{2}, 30),
+		bytes.Repeat([]byte{3}, 10),
+		bytes.Repeat([]byte{4}, 25),
+	}
+
+	frames := make([][]byte, 0, len(aus))
+	for _, au := range aus {
+		frame, err := mpeg4audio.ADTSPackets{{
+			Type:          mpeg4audio.ObjectTypeAACLC,
+			SampleRate:    48000,
+			ChannelConfig: 2,
+			ChannelCount:  2,
+			AU:            au,
+		}}.Marshal()
+		require.NoError(t, err)
+		frames = append(frames, frame)
+	}
+
+	join := func(parts ...[]byte) []byte {
+		return bytes.Join(parts, nil)
+	}
+
+	// each PES packet carries the PTS of the first frame that starts in it.
+	// 1920 is the duration of a frame at 48khz.
+	pess := []struct {
+		pts  int64
+		data []byte
+	}{
+		{
+			90000,
+			frames[0][:10],
+		},
+		{
+			90000 + 1920,
+			join(frames[0][10:], frames[1], frames[2][:3]),
+		},
+		{
+			90000 + 3*1920,
+			join(frames[2][3:], frames[3]),
+		},
+	}
+
+	var buf bytes.Buffer
+	mux := astits.NewMuxer(context.Background(), &buf)
+
+	err := mux.AddElementaryStream(astits.PMTElementaryStream{
+		ElementaryPID: 123,
+		StreamType:    astits.StreamTypeAACAudio,
+	})
+	require.NoError(t, err)
+
+	mux.SetPCRPID(123)
+
+	for _, pes := range pess {
+		_, err = mux.WriteData(&astits.MuxerData{
+			PID: 123,
+			PES: &astits.PESData{
+				Header: &astits.PESHeader{
+					OptionalHeader: &astits.PESOptionalHeader{
+						MarkerBits:      2,
+						PTSDTSIndicator: astits.PTSDTSIndicatorOnlyPTS,
+						PTS:             &astits.ClockReference{Base: pes.pts},
+					},
+					StreamID: 192,
+				},
+				Data: pes.data,
+			},
+		})
+		require.NoError(t, err)
+	}
+
+	r, err := mpegts.NewReader(bytes.NewReader(buf.Bytes()))
+	require.NoError(t, err)
+
+	require.Equal(t, []*mpegts.Track{{
+		PID: 123,
+		Codec: &codecs.MPEG4Audio{
+			Config: mpeg4audio.AudioSpecificConfig{
+				Type:          mpeg4audio.ObjectTypeAACLC,
+				SampleRate:    48000,
+				ChannelConfig: 2,
+				ChannelCount:  2, //nolint:staticcheck
+			},
+		},
+	}}, r.Tracks())
+
+	type sample struct {
+		pts int64
+		aus [][]byte
+	}
+	var recv []sample
+
+	r.OnDataMPEG4Audio(r.Tracks()[0], func(pts int64, aus [][]byte) error {
+		recv = append(recv, sample{pts, aus})
+		return nil
+	})
+
+	r.OnDecodeError(func(err error) {
+		t.Errorf("unexpected decode error: %v", err)
+	})
+
+	for {
+		err = r.Read()
+		if err != nil {
+			require.ErrorIs(t, io.EOF, err)
+			break
+		}
+	}
+
+	require.Equal(t, []sample{
+		{90000, [][]byte{aus[0], aus[1]}},
+		{90000 + 2*1920, [][]byte{aus[2], aus[3]}},
+	}, recv)
+}
+
+func TestReaderAC3MultipleFramesPerPES(t *testing.T) {
+	newFrame := func(fill byte) []byte {
+		// fscod = 0 (48khz), frmsizecod = 0 (128 bytes)
+		return append(
+			[]byte{0x0b, 0x77, 0x00, 0x00, 0x00, 0x40, 0x40},
+			bytes.Repeat([]byte{fill}, 121)...)
+	}
+
+	frames := [][]byte{newFrame(1), newFrame(2), newFrame(3)}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{{
+		PID:   123,
+		Codec: &codecs.AC3{SampleRate: 48000, ChannelCount: 1},
+	}}}
+	require.NoError(t, w.Initialize())
+
+	require.NoError(t, w.WriteAC32(w.Tracks[0], 90000, frames[:2]))
+	require.NoError(t, w.WriteAC32(w.Tracks[0], 90000+2*1536, frames[2:]))
+
+	r, err := mpegts.NewReader(bytes.NewReader(buf.Bytes()))
+	require.NoError(t, err)
+
+	var recv [][][]byte
+
+	r.OnDataAC32(r.Tracks()[0], func(_ int64, frames [][]byte) error {
+		recv = append(recv, frames)
+		return nil
+	})
+
+	r.OnDecodeError(func(err error) {
+		t.Errorf("unexpected decode error: %v", err)
+	})
+
+	for {
+		err = r.Read()
+		if err != nil {
+			require.ErrorIs(t, io.EOF, err)
+			break
+		}
+	}
+
+	require.Equal(t, [][][]byte{frames[:2], frames[2:]}, recv)
+}
+
+func TestReaderEAC3MultipleFramesPerPES(t *testing.T) {
+	newSubstream := func(header []byte, size int, fill byte) []byte {
+		return append(
+			append([]byte{0x0b, 0x77}, header...),
+			bytes.Repeat([]byte{fill}, size-2-len(header))...)
+	}
+
+	independent := func(fill byte) []byte {
+		return newSubstream([]byte{0x00, 0x3f, 0x34, 0x80}, 128, fill)
+	}
+
+	dependent := func(fill byte) []byte {
+		return newSubstream([]byte{0x40, 0x1f, 0x34, 0x80}, 64, fill)
+	}
+
+	frames := [][]byte{
+		bytes.Join([][]byte{independent(1), dependent(2)}, nil),
+		independent(3),
+		independent(4),
+	}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{{
+		PID:   123,
+		Codec: &codecs.EAC3{SampleRate: 48000, ChannelCount: 2},
+	}}}
+	require.NoError(t, w.Initialize())
+
+	require.NoError(t, w.WriteEAC32(w.Tracks[0], 90000, frames[:2]))
+	require.NoError(t, w.WriteEAC32(w.Tracks[0], 90000+2*1536, frames[2:]))
+
+	r, err := mpegts.NewReader(bytes.NewReader(buf.Bytes()))
+	require.NoError(t, err)
+
+	var recv [][][]byte
+
+	r.OnDataEAC32(r.Tracks()[0], func(_ int64, frames [][]byte) error {
+		recv = append(recv, frames)
+		return nil
+	})
+
+	r.OnDecodeError(func(err error) {
+		t.Errorf("unexpected decode error: %v", err)
+	})
+
+	for {
+		err = r.Read()
+		if err != nil {
+			require.ErrorIs(t, io.EOF, err)
+			break
+		}
+	}
+
+	require.Equal(t, [][][]byte{frames[:2], frames[2:]}, recv)
+}
+
 var errCustom = errors.New("custom error")
 
 type dummyReader struct{}
@@ -2715,6 +2934,76 @@ func TestReaderSkipGarbage(t *testing.T) {
 	}, aus)
 }
 
+func TestReaderSMPTE302MErrors(t *testing.T) {
+	track := &mpegts.Track{PID: 257, Codec: &codecs.SMPTE302M{BitDepth: 16, ChannelCount: 2}}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{track}}
+	err := w.Initialize()
+	require.NoError(t, err)
+
+	err = w.WriteSMPTE302M(track, 0, []byte{1, 2, 3})
+	require.EqualError(t, err, "invalid samples size")
+
+	err = w.WriteSMPTE302M(track, 0, make([]byte, 400))
+	require.NoError(t, err)
+
+	err = w.WriteH264(track, 1800, 900, [][]byte{{5, 1}}) // PTS is not equal to DTS
+	require.NoError(t, err)
+
+	err = w.WriteMPEG1Video(track, 2700, []byte{1, 2}) // invalid packet
+	require.NoError(t, err)
+
+	track.Codec = &codecs.SMPTE302M{BitDepth: 24, ChannelCount: 2} // different parameters
+
+	for range 2 {
+		err = w.WriteSMPTE302M(track, 3600, make([]byte, 600))
+		require.NoError(t, err)
+	}
+
+	r := &mpegts.Reader{R: &buf}
+	err = r.Initialize()
+	require.NoError(t, err)
+
+	var errs []string
+	r.OnDecodeError(func(err error) {
+		errs = append(errs, err.Error())
+	})
+
+	r.OnDataSMPTE302M(r.Tracks()[0], func(_ int64, _ []byte) error {
+		return nil
+	})
+
+	for len(errs) < 3 {
+		err = r.Read()
+		require.NoError(t, err)
+	}
+
+	require.Equal(t, []string{
+		"PTS is not equal to DTS",
+		"buffer is too short",
+		"dynamic SMPTE 302M parameters are not supported",
+	}, errs)
+}
+
+func TestReaderSMPTE302MInvalid(t *testing.T) {
+	track := &mpegts.Track{PID: 257, Codec: &codecs.SMPTE302M{BitDepth: 16, ChannelCount: 2}}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{track}}
+	err := w.Initialize()
+	require.NoError(t, err)
+
+	for range 2 {
+		err = w.WriteMPEG1Video(track, 0, []byte{1, 2})
+		require.NoError(t, err)
+	}
+
+	r := &mpegts.Reader{R: &buf}
+	err = r.Initialize()
+	require.EqualError(t, err, "unable to decode SMPTE 302M: buffer is too short")
+}
+
 func FuzzReader(f *testing.F) {
 	addPackets := func(packets []*astits.Packet) {
 		var buf bytes.Buffer
@@ -2822,6 +3111,146 @@ func FuzzReader(f *testing.F) {
 			},
 			Payload: []byte{
 				0x00, 0x00, 0x01, 0xbd, 0x00, 0x08, 0x80, 0x80,
+				0x05, 0x21, 0x00, 0xa5, 0x65, 0xc1,
+			},
+		},
+	})
+
+	addPackets([]*astits.Packet{
+		{ // PAT
+			Header: astits.PacketHeader{
+				HasPayload:                true,
+				PayloadUnitStartIndicator: true,
+				PID:                       0,
+			},
+			Payload: append([]byte{
+				0x00, 0x00, 0xb0, 0x0d, 0x00, 0x00, 0xc1, 0x00,
+				0x00, 0x00, 0x01, 0xf0, 0x00, 0x71, 0x10, 0xd8,
+				0x78,
+			}, bytes.Repeat([]byte{0xff}, 167)...),
+		},
+		{ // PMT
+			Header: astits.PacketHeader{
+				HasPayload:                true,
+				PayloadUnitStartIndicator: true,
+				PID:                       4096,
+			},
+			Payload: append([]byte{
+				0x00, 0x02, 0xb0, 0x17, 0x00, 0x01, 0xc1, 0x00,
+				0x00, 0xe1, 0x01, 0xf0, 0x00, 0x81, 0xe1, 0x01,
+				0xf0, 0x05, 0x6a, 0x03, 0xcf, 0x05, 0x08, 0x35,
+				0x4a, 0x57, 0xb7,
+			}, bytes.Repeat([]byte{0xff}, 157)...),
+		},
+		{ // AC-3 PES
+			AdaptationField: &astits.PacketAdaptationField{
+				Length:                129,
+				StuffingLength:        122,
+				RandomAccessIndicator: true,
+				HasPCR:                true,
+				PCR:                   &astits.ClockReference{Base: 2691000},
+			},
+			Header: astits.PacketHeader{
+				HasAdaptationField:        true,
+				HasPayload:                true,
+				PayloadUnitStartIndicator: true,
+				PID:                       257,
+			},
+			Payload: []byte{
+				0x00, 0x00, 0x01, 0xc0, 0x00, 0x30, 0x80, 0x80,
+				0x05, 0x21, 0x00, 0xa5, 0x65, 0xc1, 0x0b, 0x77,
+				0x47, 0x11, 0x0c, 0x40, 0x2f, 0x84, 0x2b, 0xc1,
+				0x07, 0x7a, 0xb0, 0xfa, 0xbb, 0xea, 0xef, 0x9f,
+				0x57, 0x7c, 0xf9, 0xf3, 0xf7, 0xcf, 0x9f, 0x3e,
+				0x32, 0xfe, 0xd5, 0xc1, 0x50, 0xde, 0xc5, 0x1e,
+				0x73, 0xd2, 0x6c, 0xa6, 0x94, 0x46,
+			},
+		},
+		{ // AC-3 PES with empty payload
+			AdaptationField: &astits.PacketAdaptationField{
+				Length:                169,
+				StuffingLength:        162,
+				RandomAccessIndicator: true,
+				HasPCR:                true,
+				PCR:                   &astits.ClockReference{Base: 2691000},
+			},
+			Header: astits.PacketHeader{
+				ContinuityCounter:         1,
+				HasAdaptationField:        true,
+				HasPayload:                true,
+				PayloadUnitStartIndicator: true,
+				PID:                       257,
+			},
+			Payload: []byte{
+				0x00, 0x00, 0x01, 0xc0, 0x00, 0x08, 0x80, 0x80,
+				0x05, 0x21, 0x00, 0xa5, 0x65, 0xc1,
+			},
+		},
+	})
+
+	addPackets([]*astits.Packet{
+		{ // PAT
+			Header: astits.PacketHeader{
+				HasPayload:                true,
+				PayloadUnitStartIndicator: true,
+				PID:                       0,
+			},
+			Payload: append([]byte{
+				0x00, 0x00, 0xb0, 0x0d, 0x00, 0x00, 0xc1, 0x00,
+				0x00, 0x00, 0x01, 0xf0, 0x00, 0x71, 0x10, 0xd8,
+				0x78,
+			}, bytes.Repeat([]byte{0xff}, 167)...),
+		},
+		{ // PMT
+			Header: astits.PacketHeader{
+				HasPayload:                true,
+				PayloadUnitStartIndicator: true,
+				PID:                       4096,
+			},
+			Payload: append([]byte{
+				0x00, 0x02, 0xb0, 0x17, 0x00, 0x01, 0xc1, 0x00,
+				0x00, 0xe1, 0x01, 0xf0, 0x00, 0x87, 0xe1, 0x01,
+				0xf0, 0x05, 0x7a, 0x03, 0xc0, 0x05, 0x10, 0xd9,
+				0x6f, 0xab, 0x55,
+			}, bytes.Repeat([]byte{0xff}, 157)...),
+		},
+		{ // E-AC-3 PES
+			AdaptationField: &astits.PacketAdaptationField{
+				Length:                41,
+				StuffingLength:        34,
+				RandomAccessIndicator: true,
+				HasPCR:                true,
+				PCR:                   &astits.ClockReference{Base: 2691000},
+			},
+			Header: astits.PacketHeader{
+				HasAdaptationField:        true,
+				HasPayload:                true,
+				PayloadUnitStartIndicator: true,
+				PID:                       257,
+			},
+			Payload: append([]byte{
+				0x00, 0x00, 0x01, 0xc0, 0x00, 0x88, 0x80, 0x80,
+				0x05, 0x21, 0x00, 0xa5, 0x65, 0xc1, 0x0b, 0x77,
+				0x00, 0x3f, 0x34, 0x80,
+			}, bytes.Repeat([]byte{0x00}, 122)...),
+		},
+		{ // E-AC-3 PES with empty payload
+			AdaptationField: &astits.PacketAdaptationField{
+				Length:                169,
+				StuffingLength:        162,
+				RandomAccessIndicator: true,
+				HasPCR:                true,
+				PCR:                   &astits.ClockReference{Base: 2691000},
+			},
+			Header: astits.PacketHeader{
+				ContinuityCounter:         1,
+				HasAdaptationField:        true,
+				HasPayload:                true,
+				PayloadUnitStartIndicator: true,
+				PID:                       257,
+			},
+			Payload: []byte{
+				0x00, 0x00, 0x01, 0xc0, 0x00, 0x08, 0x80, 0x80,
 				0x05, 0x21, 0x00, 0xa5, 0x65, 0xc1,
 			},
 		},
@@ -3117,4 +3546,137 @@ func FuzzReader(f *testing.F) {
 			}
 		}
 	})
+}
+
+// the stream is joined between two configurations.
+func TestReaderMPEG4AudioLATMJoin(t *testing.T) {
+	conf := mpeg4audio.StreamMuxConfig{
+		Programs: []*mpeg4audio.StreamMuxConfigProgram{{
+			Layers: []*mpeg4audio.StreamMuxConfigLayer{{
+				AudioSpecificConfig: &mpeg4audio.AudioSpecificConfig{
+					Type:          2,
+					SampleRate:    48000,
+					ChannelConfig: 2,
+				},
+				LatmBufferFullness: 255,
+			}},
+		}},
+	}
+
+	element := func(same bool) []byte {
+		byts, err := mpeg4audio.AudioMuxElement{
+			MuxConfigPresent: true,
+			UseSameStreamMux: same,
+			StreamMuxConfig:  &conf,
+			Payloads:         [][][][]byte{{{{1, 2, 3, 4}}}},
+		}.Marshal()
+		require.NoError(t, err)
+		return byts
+	}
+
+	track := &mpegts.Track{PID: 256, Codec: &codecs.MPEG4AudioLATM{StreamMuxConfig: conf}}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{track}}
+	err := w.Initialize()
+	require.NoError(t, err)
+
+	for i := range 10 {
+		err = w.WriteMPEG4AudioLATM(track, int64(i)*1920, [][]byte{element(i != 5)})
+		require.NoError(t, err)
+	}
+
+	r := &mpegts.Reader{R: &buf}
+	err = r.Initialize()
+	require.NoError(t, err)
+	require.IsType(t, &codecs.MPEG4AudioLATM{}, r.Tracks()[0].Codec)
+}
+
+func TestReaderMPEG4AudioLATMDiscardBeforeConfig(t *testing.T) {
+	conf := mpeg4audio.StreamMuxConfig{
+		Programs: []*mpeg4audio.StreamMuxConfigProgram{{
+			Layers: []*mpeg4audio.StreamMuxConfigLayer{{
+				AudioSpecificConfig: &mpeg4audio.AudioSpecificConfig{
+					Type:          2,
+					SampleRate:    48000,
+					ChannelConfig: 2,
+				},
+				LatmBufferFullness: 255,
+			}},
+		}},
+	}
+
+	element := func(same bool, payload byte) []byte {
+		byts, err := mpeg4audio.AudioMuxElement{
+			MuxConfigPresent: true,
+			UseSameStreamMux: same,
+			StreamMuxConfig:  &conf,
+			Payloads:         [][][][]byte{{{{payload}}}},
+		}.Marshal()
+		require.NoError(t, err)
+		return byts
+	}
+
+	track := &mpegts.Track{PID: 256, Codec: &codecs.MPEG4AudioLATM{StreamMuxConfig: conf}}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{track}}
+	err := w.Initialize()
+	require.NoError(t, err)
+
+	err = w.WriteMPEG4AudioLATM(track, 0, [][]byte{element(true, 0)})
+	require.NoError(t, err)
+
+	err = w.WriteMPEG4AudioLATM(track, 1*1920, [][]byte{
+		element(true, 1),
+		element(true, 2),
+		element(false, 3),
+		element(true, 4),
+	})
+	require.NoError(t, err)
+
+	err = w.WriteMPEG4AudioLATM(track, 5*1920, [][]byte{element(true, 5)})
+	require.NoError(t, err)
+
+	r := &mpegts.Reader{R: &buf}
+	err = r.Initialize()
+	require.NoError(t, err)
+
+	var ptss []int64
+	var els [][]byte
+
+	r.OnDataMPEG4AudioLATM(r.Tracks()[0], func(pts int64, e [][]byte) error {
+		ptss = append(ptss, pts)
+		els = append(els, e...)
+		return nil
+	})
+
+	for {
+		err = r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+	}
+
+	require.Equal(t, []int64{1*1920 + 2*1920, 5 * 1920}, ptss)
+	require.Equal(t, [][]byte{element(false, 3), element(true, 4), element(true, 5)}, els)
+}
+
+func TestReaderMPEG4AudioLATMMissingConfig(t *testing.T) {
+	track := &mpegts.Track{PID: 256, Codec: &codecs.MPEG4AudioLATM{}}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{track}}
+	err := w.Initialize()
+	require.NoError(t, err)
+
+	for i := range 10 {
+		err = w.WriteMPEG4AudioLATM(track, int64(i)*1920, [][]byte{{0x80, 1, 2, 3}})
+		require.NoError(t, err)
+	}
+
+	r := &mpegts.Reader{R: &buf}
+	err = r.Initialize()
+	require.ErrorIs(t, err, io.EOF)
 }
