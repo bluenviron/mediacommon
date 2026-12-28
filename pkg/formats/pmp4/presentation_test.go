@@ -2994,10 +2994,7 @@ func TestPresentationUnmarshalSampleBeyondEOF(t *testing.T) {
 	idx := bytes.Index(data, []byte("stsz"))
 	require.NotEqual(t, -1, idx)
 
-	data[idx+8] = 0xFF
-	data[idx+9] = 0xFF
-	data[idx+10] = 0xFF
-	data[idx+11] = 0xFF
+	binary.BigEndian.PutUint32(data[idx+16:], 0xffffffff) // first sample's size
 
 	var p pmp4.Presentation
 	err := p.Unmarshal(bytes.NewReader(data))
@@ -3146,25 +3143,6 @@ func newSingleSampleTrack(id int) *pmp4.Track {
 	}
 }
 
-func claimSampleCount(enc []byte, from int, count uint32) int {
-	countBytes := binary.BigEndian.AppendUint32(nil, count)
-
-	pos := from + bytes.Index(enc[from:], []byte("stts"))
-	copy(enc[pos+12:], countBytes)
-
-	pos = from + bytes.Index(enc[from:], []byte("ctts"))
-	copy(enc[pos+12:], countBytes)
-
-	pos = from + bytes.Index(enc[from:], []byte("stsc"))
-	copy(enc[pos+16:], countBytes)
-
-	pos = from + bytes.Index(enc[from:], []byte("stsz"))
-	copy(enc[pos+8:], []byte{0, 0, 0, 2})
-	copy(enc[pos+12:], countBytes)
-
-	return pos + 4
-}
-
 func TestPresentationUnmarshalTooManyTracks(t *testing.T) {
 	var p pmp4.Presentation
 	for i := range 65 {
@@ -3192,12 +3170,84 @@ func TestPresentationUnmarshalTooManySamplesAcrossTracks(t *testing.T) {
 
 	const maxSamples = 30 * 60 * 60 * 48
 
-	next := claimSampleCount(enc, 0, 1)
-	claimSampleCount(enc, next, maxSamples)
+	first := bytes.Index(enc, []byte("stts"))
+	require.NotEqual(t, -1, first)
+	rest := enc[first+4:]
+	second := bytes.Index(rest, []byte("stts"))
+	require.NotEqual(t, -1, second)
+	binary.BigEndian.PutUint32(rest[second+12:], maxSamples) // first run's sample count
 
 	var dec pmp4.Presentation
 	err = dec.Unmarshal(bytes.NewReader(enc))
 	require.EqualError(t, err, "max samples reached")
+}
+
+func TestPresentationUnmarshalInvalidSampleTable(t *testing.T) {
+	for _, ca := range []struct {
+		boxType   string
+		entrySize uint32
+	}{
+		{"stts", 8},
+		{"stss", 4},
+		{"ctts", 8},
+		{"stsc", 12},
+		{"stsz", 4},
+		{"stco", 4},
+		{"co64", 8},
+	} {
+		t.Run(ca.boxType, func(t *testing.T) {
+			enc := casesPresentation[0].enc
+			maxEntries := uint32(len(casesPresentation[0].dec.Tracks[0].Samples))
+			switch ca.boxType {
+			case "stts":
+				maxEntries = 30 * 60 * 60 * 48
+			case "co64":
+				var media []byte
+				enc, media = co64Fixture(t, 0, 1)
+				enc = append(enc, media...)
+				maxEntries = 1
+			}
+
+			typePos := bytes.Index(enc, []byte(ca.boxType))
+			require.GreaterOrEqual(t, typePos, 4)
+			boxPos := typePos - 4
+			entriesPos := typePos + 12
+			if ca.boxType == "stsz" {
+				entriesPos += 4 // default sample size field
+			}
+			prefixSize := uint32(entriesPos - boxPos)
+			oldSize := binary.BigEndian.Uint32(enc[boxPos:])
+			require.Greater(t, oldSize, prefixSize)
+
+			t.Run("too many entries", func(t *testing.T) {
+				data := bytes.Clone(enc[:entriesPos])
+				count := maxEntries + 1
+				newSize := prefixSize + count*ca.entrySize
+				require.Greater(t, newSize, oldSize)
+				delta := newSize - oldSize
+				binary.BigEndian.PutUint32(data[boxPos:], newSize)
+				binary.BigEndian.PutUint32(data[entriesPos-4:], count)
+				for _, typ := range []string{"moov", "trak", "mdia", "minf", "stbl"} {
+					pos := bytes.Index(data[:boxPos], []byte(typ)) - 4
+					require.GreaterOrEqual(t, pos, 0)
+					binary.BigEndian.PutUint32(data[pos:], binary.BigEndian.Uint32(data[pos:])+delta)
+				}
+
+				// Report a file large enough for the table, but don't provide the entries.
+				r := io.NewSectionReader(bytes.NewReader(data), 0, int64(len(enc))+int64(delta))
+				var p pmp4.Presentation
+				require.EqualError(t, p.Unmarshal(r), "invalid "+ca.boxType)
+			})
+
+			t.Run("wrong payload size", func(t *testing.T) {
+				data := bytes.Clone(enc[:entriesPos])
+				binary.BigEndian.PutUint32(data[boxPos:], prefixSize)
+				r := io.NewSectionReader(bytes.NewReader(data), 0, int64(len(enc)))
+				var p pmp4.Presentation
+				require.EqualError(t, p.Unmarshal(r), "invalid "+ca.boxType)
+			})
+		})
+	}
 }
 
 func FuzzPresentationUnmarshal(f *testing.F) {
