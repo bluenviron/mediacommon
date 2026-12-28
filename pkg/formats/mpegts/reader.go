@@ -252,10 +252,12 @@ func (r *Reader) Initialize() error {
 	}
 
 	r.tracks = tracks
+	r.tracksByPID = make(map[uint16]*Track, len(tracks))
+	r.onData = make(map[uint16]func(int64, int64, []byte) error, len(tracks))
 
-	r.tracksByPID = make(map[uint16]*Track)
 	for _, track := range tracks {
 		r.tracksByPID[track.PID] = track
+		r.onData[track.PID] = func(int64, int64, []byte) error { return nil }
 	}
 
 	// rewind demuxer
@@ -263,7 +265,6 @@ func (r *Reader) Initialize() error {
 	r.initializeDemuxer(rr)
 
 	r.onDecodeError = func(_ error) {}
-	r.onData = make(map[uint16]func(int64, int64, []byte) error)
 
 	return nil
 }
@@ -758,10 +759,5 @@ func (r *Reader) Read() error {
 		}
 	}
 
-	onData, ok := r.onData[data.PID]
-	if !ok {
-		return nil
-	}
-
-	return onData(pts, dts, data.PES.Data)
+	return r.onData[data.PID](pts, dts, data.PES.Data)
 }
