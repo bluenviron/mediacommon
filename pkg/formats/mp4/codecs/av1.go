@@ -2,6 +2,7 @@ package codecs
 
 // AV1 is the AV1 codec.
 type AV1 struct {
+	// a valid AV1 sequence header.
 	SequenceHeader []byte
 }
 

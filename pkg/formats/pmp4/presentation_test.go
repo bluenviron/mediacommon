@@ -12,6 +12,7 @@ import (
 	amp4 "github.com/abema/go-mp4"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/flac"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/pmp4"
@@ -181,9 +182,7 @@ var casesPresentation = []struct {
 				{
 					ID:        7,
 					TimeScale: 90000,
-					Codec: &codecs.Opus{
-						ChannelCount: 2,
-					},
+					Codec:     &codecs.Opus{ChannelCount: 2},
 					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
@@ -1729,9 +1728,7 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				Tracks: []*pmp4.Track{{
 					ID:        1,
 					TimeScale: 48000,
-					Codec: &codecs.Opus{
-						ChannelCount: 2,
-					},
+					Codec:     &codecs.Opus{ChannelCount: 2},
 					Samples: []*pmp4.Sample{
 						{
 							Duration:    960,
@@ -3208,10 +3205,150 @@ func TestPresentationUnmarshalZeroAudioSampleEntryRate(t *testing.T) {
 				require.EqualError(t, err, ca.wantErr)
 				return
 			}
+
 			require.NoError(t, err)
 			require.Len(t, decoded.Tracks, 1)
-			require.IsType(t, &codecs.MPEG4Audio{}, decoded.Tracks[0].Codec)
-			require.Equal(t, 96000, decoded.Tracks[0].Codec.(*codecs.MPEG4Audio).Config.SampleRate)
+			require.Equal(t, ca.codec.(*codecs.MPEG4Audio).Config.SampleRate,
+				decoded.Tracks[0].Codec.(*codecs.MPEG4Audio).Config.SampleRate)
+		})
+	}
+}
+
+func TestPresentationUnmarshalAudioCodecParameters(t *testing.T) {
+	clearChannels := func(box amp4.IBox) { box.(*amp4.AudioSampleEntry).ChannelCount = 0 }
+	setFractionalRate := func(box amp4.IBox) { box.(*amp4.AudioSampleEntry).SampleRate = 48000<<16 | 1<<15 }
+	clearDolbySampleEntryFields := func(box amp4.IBox) {
+		entry := box.(*amp4.AudioSampleEntry)
+		entry.ChannelCount = 0
+		entry.SampleSize = 0
+		entry.SampleRate = 0
+	}
+	for _, ca := range []struct {
+		name    string
+		codec   codecs.Codec
+		path    amp4.BoxPath
+		edit    func(amp4.IBox)
+		wantErr string
+	}{
+		{
+			"MPEG-1 Audio channels", &codecs.MPEG1Audio{SampleRate: 48000, ChannelCount: 1},
+			amp4.BoxPath{amp4.BoxTypeMp4a()},
+			clearChannels, "invalid ChannelCount: 0",
+		},
+		{
+			"MPEG-1 Audio fractional rate", &codecs.MPEG1Audio{SampleRate: 48000, ChannelCount: 1},
+			amp4.BoxPath{amp4.BoxTypeMp4a()},
+			setFractionalRate, "invalid SampleRate: 48000.5",
+		},
+		{
+			"AAC channels", &codecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, ChannelConfig: 1,
+			}},
+			amp4.BoxPath{amp4.BoxTypeMp4a()},
+			clearChannels, "invalid ChannelCount: 0",
+		},
+		{
+			"AAC fractional rate", &codecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, ChannelConfig: 1,
+			}},
+			amp4.BoxPath{amp4.BoxTypeMp4a()},
+			setFractionalRate, "invalid SampleRate: 48000.5",
+		},
+		{
+			"Opus fractional rate", &codecs.Opus{ChannelCount: 1},
+			amp4.BoxPath{amp4.BoxTypeOpus()},
+			setFractionalRate, "invalid Opus sample rate: 48000.5",
+		},
+		{
+			"FLAC fractional rate", &codecs.FLAC{StreamInfo: &flac.StreamInfo{SampleRate: 48000, ChannelCount: 1, BitDepth: 16}},
+			amp4.BoxPath{amp4.StrToBoxType("fLaC")},
+			setFractionalRate, "invalid FLAC sample rate: 48000.5",
+		},
+		{
+			"AC-3 ignores zero sample entry fields",
+			&codecs.AC3{Fscod: 2, Acmod: 7, LfeOn: true, SampleRate: 32000, ChannelCount: 6}, //nolint:staticcheck
+			amp4.BoxPath{amp4.BoxTypeAC3()},
+			clearDolbySampleEntryFields, "",
+		},
+		{
+			"AC-3 ignores mismatched sample entry rate",
+			&codecs.AC3{Fscod: 2, Acmod: 1, SampleRate: 32000, ChannelCount: 1}, //nolint:staticcheck
+			amp4.BoxPath{amp4.BoxTypeAC3()},
+			setFractionalRate, "",
+		},
+		{
+			"E-AC-3 ignores zero sample entry fields",
+			&codecs.EAC3{
+				Fscod: 2, Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
+				SampleRate: 32000, ChannelCount: 8, //nolint:staticcheck
+			},
+			amp4.BoxPath{amp4.BoxTypeEC3()},
+			clearDolbySampleEntryFields, "",
+		},
+		{
+			"E-AC-3 ignores mismatched sample entry rate",
+			&codecs.EAC3{Fscod: 2, Acmod: 1, SampleRate: 32000, ChannelCount: 1}, //nolint:staticcheck
+			amp4.BoxPath{amp4.BoxTypeEC3()},
+			setFractionalRate, "",
+		},
+		{
+			"LPCM fractional rate", &codecs.LPCM{SampleRate: 48000, ChannelCount: 1, BitDepth: 16},
+			amp4.BoxPath{amp4.BoxTypeIpcm()},
+			setFractionalRate, "invalid LPCM sample rate: 48000.5",
+		},
+		{
+			"LPCM channels", &codecs.LPCM{SampleRate: 48000, ChannelCount: 1, BitDepth: 16},
+			amp4.BoxPath{amp4.BoxTypeIpcm()},
+			clearChannels, "invalid LPCM channel count: 0",
+		},
+		{
+			"LPCM bit depth", &codecs.LPCM{SampleRate: 48000, ChannelCount: 1, BitDepth: 16},
+			amp4.BoxPath{amp4.BoxTypeIpcm(), amp4.BoxTypePcmC()},
+			func(box amp4.IBox) { box.(*amp4.PcmC).PCMSampleSize = 0 }, "unsupported LPCM bit depth: 0",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			p := pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
+					ID:        1,
+					TimeScale: 48000,
+					Codec:     ca.codec,
+					Samples: []*pmp4.Sample{{
+						Duration:    1,
+						PayloadSize: 2,
+						GetPayload: func() ([]byte, error) {
+							return []byte{0, 0}, nil
+						},
+					}},
+				}},
+			}
+			var buf bytes.Buffer
+			require.NoError(t, p.Marshal(&buf))
+
+			path := amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(),
+			}
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, append(path, ca.path...))
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			box := boxes[0]
+			ca.edit(box.Payload)
+
+			var payload bytes.Buffer
+			_, err = amp4.Marshal(&payload, box.Payload, box.Info.Context)
+			require.NoError(t, err)
+			copy(buf.Bytes()[box.Info.Offset+box.Info.HeaderSize:], payload.Bytes())
+
+			var decoded pmp4.Presentation
+			err = decoded.Unmarshal(bytes.NewReader(buf.Bytes()))
+			if ca.wantErr != "" {
+				require.EqualError(t, err, ca.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, decoded.Tracks, 1)
+			require.Equal(t, ca.codec, decoded.Tracks[0].Codec)
 		})
 	}
 }

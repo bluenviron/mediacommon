@@ -2,11 +2,21 @@ package codecs
 
 // AC3 is the AC-3 codec.
 type AC3 struct {
-	Fscod       uint8
-	Bsid        uint8
-	Bsmod       uint8
-	Acmod       uint8
-	LfeOn       bool
+	// <= 2.
+	Fscod uint8
+
+	// <= 8.
+	Bsid uint8
+
+	// <= 7.
+	Bsmod uint8
+
+	// <= 7.
+	Acmod uint8
+
+	LfeOn bool
+
+	// <= 18.
 	BitRateCode uint8
 
 	// Deprecated: use Fscod instead.

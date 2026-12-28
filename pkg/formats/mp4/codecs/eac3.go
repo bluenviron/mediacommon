@@ -1,35 +1,31 @@
 package codecs
 
 // EAC3 is the E-AC-3 (Enhanced AC-3 / Dolby Digital Plus) codec.
-// Fields are based on the dec3 (EC3SpecificBox) structure per ETSI TS 102 366.
+// Specification: ETSI TS 102 366 V1.4.1, Annex F.
 type EAC3 struct {
-	// DataRate is the data rate in kbps (from dec3 data_rate field, 13 bits).
+	// <= 8191.
 	DataRate uint16
 
 	// Fields below are for the first (primary) independent substream.
 	// For multi-substream content, additional parsing would be needed.
 
-	// Fscod is the sample rate code (0–2).
+	// <= 2.
 	Fscod uint8
 
-	// Asvc indicates if this is an associated audio service (1 bit).
 	Asvc bool
 
-	// Bsmod is the bit stream mode (3 bits), indicating the type of service.
+	// <= 7.
 	Bsmod uint8
 
-	// Acmod is the audio coding mode (3 bits), indicating channel configuration.
+	// <= 7.
 	Acmod uint8
 
-	// LfeOn indicates if the LFE (Low Frequency Effects) channel is present (1 bit).
 	LfeOn bool
 
-	// NumDepSub is the number of dependent substreams associated with this
-	// independent substream (4 bits).
+	// <= 8.
 	NumDepSub uint8
 
-	// ChanLoc is the channel location bitmap for dependent substreams (9 bits).
-	// Only valid when NumDepSub > 0.
+	// <= 511. Must be zero when NumDepSub is zero.
 	ChanLoc uint16
 
 	// Deprecated: use Fscod instead.
