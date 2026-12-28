@@ -144,6 +144,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 	}
 
 	var state readState
+	var stscReceived bool
 	var stszReceived bool
 	var stcoReceived bool
 	var trackDuration uint64
@@ -215,6 +216,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			curSampleSizes = nil
 			p.Tracks = append(p.Tracks, curTrack)
 			state = waitingTkhd
+			stscReceived = false
 			stszReceived = false
 			stcoReceived = false
 			return boundedExpand(h)
@@ -384,7 +386,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 		case "stsc":
-			if state != waitingSampleProps {
+			if state != waitingSampleProps || stscReceived {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
@@ -430,6 +432,8 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 					}
 				}
 			}
+
+			stscReceived = true
 
 		case "stsz":
 			if state != waitingSampleProps || stszReceived {
