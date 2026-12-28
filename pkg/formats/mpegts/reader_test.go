@@ -2707,6 +2707,26 @@ func TestReaderMPEG4AudioAcrossPES(t *testing.T) {
 	}, recv)
 }
 
+func TestReaderMPEG4AudioUnresolvedChannelCount(t *testing.T) {
+	track := &mpegts.Track{PID: 256, Codec: &codecs.MPEG4Audio{
+		Config: mpeg4audio.AudioSpecificConfig{
+			Type:       mpeg4audio.ObjectTypeAACLC,
+			SampleRate: 48000,
+		},
+	}}
+
+	var buf bytes.Buffer
+	w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{track}}
+	require.NoError(t, w.Initialize())
+	// A raw data block that starts with a two-channel Program Config Element.
+	require.NoError(t, w.WriteMPEG4Audio(track, 0, [][]byte{{0xA0, 0xA0, 0x80, 0x00, 0x04, 0x00}}))
+
+	r := &mpegts.Reader{R: &buf}
+	require.NoError(t, r.Initialize())
+	require.Len(t, r.Tracks(), 1)
+	require.Equal(t, track.Codec, r.Tracks()[0].Codec)
+}
+
 func TestReaderAC3MultipleFramesPerPES(t *testing.T) {
 	newFrame := func(fill byte) []byte {
 		// fscod = 0 (48khz), frmsizecod = 0 (128 bytes)
@@ -3044,6 +3064,23 @@ func TestReaderSMPTE302MInvalid(t *testing.T) {
 	r := &mpegts.Reader{R: &buf}
 	err = r.Initialize()
 	require.EqualError(t, err, "unable to decode SMPTE 302M: buffer is too short")
+}
+
+func TestReaderDVBSubtitlePartialDescriptorItem(t *testing.T) {
+	pat := append([]byte{0x00}, withCRC([]byte{
+		0x00, 0xb0, 0x0d, 0x00, 0x01, 0xc1, 0x00, 0x00, 0x00, 0x01, 0xe0, 0xff,
+	})...)
+	pmt := append([]byte{0x00}, withCRC([]byte{
+		0x02, 0xb0, 0x1c, 0x00, 0x01, 0xc1, 0x00, 0x00, 0xe1, 0x00, 0xf0, 0x00,
+		0x06, 0xe1, 0x00, 0xf0, 0x0a,
+		0x59, 0x06, 'e', 'n', 'g', 0x10, 0x00, 0x01, // missing ancillary page ID
+		0x7e, 0x00, // the next descriptor is not part of the subtitling item
+	})...)
+	stream := append(makePSIPacket(0, pat), makePSIPacket(0xff, pmt)...)
+
+	r := &mpegts.Reader{R: bytes.NewReader(stream)}
+	require.NoError(t, r.Initialize())
+	require.Equal(t, []*mpegts.Track{{PID: 256, Codec: &codecs.Unsupported{}}}, r.Tracks())
 }
 
 func FuzzReader(f *testing.F) {
@@ -3594,14 +3631,18 @@ func FuzzReader(f *testing.F) {
 func TestReaderMPEG4AudioLATMJoin(t *testing.T) {
 	conf := mpeg4audio.StreamMuxConfig{
 		Programs: []*mpeg4audio.StreamMuxConfigProgram{{
-			Layers: []*mpeg4audio.StreamMuxConfigLayer{{
-				AudioSpecificConfig: &mpeg4audio.AudioSpecificConfig{
-					Type:          2,
-					SampleRate:    48000,
-					ChannelConfig: 2,
+			Layers: []*mpeg4audio.StreamMuxConfigLayer{
+				{
+					AudioSpecificConfig: &mpeg4audio.AudioSpecificConfig{
+						Type:          mpeg4audio.ObjectTypeAACLC,
+						SampleRate:    48000,
+						ChannelConfig: 2,
+						ChannelCount:  2, //nolint:staticcheck
+					},
+					LatmBufferFullness: 255,
 				},
-				LatmBufferFullness: 255,
-			}},
+				{LatmBufferFullness: 255}, // inherits the preceding AudioSpecificConfig
+			},
 		}},
 	}
 
@@ -3610,7 +3651,7 @@ func TestReaderMPEG4AudioLATMJoin(t *testing.T) {
 			MuxConfigPresent: true,
 			UseSameStreamMux: same,
 			StreamMuxConfig:  &conf,
-			Payloads:         [][][][]byte{{{{1, 2, 3, 4}}}},
+			Payloads:         [][][][]byte{{{{1, 2, 3, 4}, {5, 6, 7, 8}}}},
 		}.Marshal()
 		require.NoError(t, err)
 		return byts
@@ -3631,7 +3672,8 @@ func TestReaderMPEG4AudioLATMJoin(t *testing.T) {
 	r := &mpegts.Reader{R: &buf}
 	err = r.Initialize()
 	require.NoError(t, err)
-	require.IsType(t, &codecs.MPEG4AudioLATM{}, r.Tracks()[0].Codec)
+	require.Len(t, r.Tracks(), 1)
+	require.Equal(t, track.Codec, r.Tracks()[0].Codec)
 }
 
 func TestReaderMPEG4AudioLATMDiscardBeforeConfig(t *testing.T) {

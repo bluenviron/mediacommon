@@ -13,6 +13,7 @@ import (
 
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/codecs"
+	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts/substructs"
 )
 
 func TestWriter(t *testing.T) {
@@ -281,6 +282,181 @@ func TestWriterError(t *testing.T) {
 	}
 	err := w.Initialize()
 	require.Error(t, err)
+}
+
+func TestWriterInvalidCodecParameters(t *testing.T) {
+	for _, ca := range []struct {
+		name  string
+		codec codecs.Codec
+		err   string
+	}{
+		{
+			"missing Opus descriptor",
+			&codecs.Opus{},
+			"missing Opus audio descriptor",
+		},
+		{
+			"reserved Opus configuration",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{ChannelConfigCode: 0x09}},
+			"unsupported Opus channel configuration code",
+		},
+		{
+			"Opus channel count overflow",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{ChannelConfigCode: 0x81, ExplicitChannelCount: 256}},
+			"invalid Opus explicit channel count",
+		},
+		{
+			"Opus mapping family overflow",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{
+				ChannelConfigCode: 0x81, ExplicitChannelCount: 2, MappingFamily: 256,
+			}},
+			"invalid Opus mapping family",
+		},
+		{
+			"Opus family 0 with too many channels",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{ChannelConfigCode: 0x81, ExplicitChannelCount: 3}},
+			"invalid Opus channel count for mapping family 0",
+		},
+		{
+			"invalid Opus stream count",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{
+				ChannelConfigCode: 0x81, ExplicitChannelCount: 2, MappingFamily: 255, StreamCount: 3,
+			}},
+			"invalid Opus stream count",
+		},
+		{
+			"invalid Opus coupling",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{
+				ChannelConfigCode: 0x81, ExplicitChannelCount: 2, MappingFamily: 255, StreamCount: 1, CoupledStreamCount: 2,
+			}},
+			"invalid Opus coupled stream count",
+		},
+		{
+			"missing Opus mapping",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{
+				ChannelConfigCode: 0x81, ExplicitChannelCount: 2, MappingFamily: 255, StreamCount: 2,
+			}},
+			"invalid Opus channel mapping length",
+		},
+		{
+			"invalid Opus mapping entry",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{
+				ChannelConfigCode: 0x81, ExplicitChannelCount: 2, MappingFamily: 255, StreamCount: 2,
+				ChannelMapping2: []uint16{0, 2},
+			}},
+			"invalid Opus channel mapping entry",
+		},
+		{
+			"Opus descriptor length overflow",
+			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{
+				ChannelConfigCode: 0x81, ExplicitChannelCount: 255, MappingFamily: 255, StreamCount: 255,
+				ChannelMapping2: make([]uint16, 255),
+			}},
+			"Opus audio descriptor exceeds 254 bytes",
+		},
+		{
+			"invalid SMPTE 302M bit depth",
+			&codecs.SMPTE302M{BitDepth: 32, ChannelCount: 2},
+			"invalid SMPTE 302M bit depth",
+		},
+		{
+			"invalid SMPTE 302M channel count",
+			&codecs.SMPTE302M{BitDepth: 16, ChannelCount: 3},
+			"invalid SMPTE 302M channel count",
+		},
+		{
+			"AC-3 channel count below minimum",
+			&codecs.AC3{ChannelCount: 0},
+			"invalid AC-3 channel count: 0",
+		},
+		{
+			"AC-3 channel count above maximum",
+			&codecs.AC3{ChannelCount: 7},
+			"invalid AC-3 channel count: 7",
+		},
+		{
+			"E-AC-3 channel count below minimum",
+			&codecs.EAC3{ChannelCount: 0},
+			"invalid E-AC-3 channel count: 0",
+		},
+		{
+			"E-AC-3 channel count above maximum",
+			&codecs.EAC3{ChannelCount: 7},
+			"invalid E-AC-3 channel count: 7",
+		},
+		{
+			"missing DVB subtitle items",
+			&codecs.DVBSubtitle{},
+			"invalid DVB subtitle item count: 0",
+		},
+		{
+			"too many DVB subtitle items",
+			&codecs.DVBSubtitle{Items: make([]*astits.DescriptorSubtitlingItem, 32)},
+			"invalid DVB subtitle item count: 32",
+		},
+		{
+			"nil DVB subtitle item",
+			&codecs.DVBSubtitle{Items: []*astits.DescriptorSubtitlingItem{nil}},
+			"nil DVB subtitle item at index 0",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			w := &mpegts.Writer{W: io.Discard, Tracks: []*mpegts.Track{{Codec: ca.codec}}}
+			require.ErrorContains(t, w.Initialize(), ca.err)
+		})
+	}
+}
+
+func TestWriterCodecParameterLimits(t *testing.T) {
+	items := make([]*astits.DescriptorSubtitlingItem, 31)
+	for i := range items {
+		items[i] = &astits.DescriptorSubtitlingItem{Language: []byte("eng"), Type: 0x10}
+	}
+
+	for _, ca := range []struct {
+		name  string
+		codec codecs.Codec
+	}{
+		{
+			"maximum size Opus descriptor",
+			&codecs.Opus{
+				Desc: &substructs.OpusAudioDescriptor{
+					ChannelConfigCode:    0x81,
+					ExplicitChannelCount: 249,
+					MappingFamily:        255,
+					StreamCount:          249,
+					ChannelMapping2:      make([]uint16, 249),
+				},
+			},
+		},
+		{
+			"maximum DVB subtitle items",
+			&codecs.DVBSubtitle{Items: items},
+		},
+		{
+			"minimum AC-3 channel count",
+			&codecs.AC3{ChannelCount: 1},
+		},
+		{
+			"maximum AC-3 channel count",
+			&codecs.AC3{ChannelCount: 6},
+		},
+		{
+			"minimum E-AC-3 channel count",
+			&codecs.EAC3{ChannelCount: 1},
+		},
+		{
+			"maximum E-AC-3 channel count",
+			&codecs.EAC3{ChannelCount: 6},
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			// The Opus and DVB subtitle descriptors fit their length fields even though
+			// the muxer's separate single-packet PMT limit prevents writing them as-is.
+			w := &mpegts.Writer{W: io.Discard, Tracks: []*mpegts.Track{{Codec: ca.codec}}}
+			require.NoError(t, w.Initialize())
+		})
+	}
 }
 
 func TestWriterWriteTables(t *testing.T) {
