@@ -3250,6 +3250,26 @@ func TestPresentationUnmarshalInvalidSampleTable(t *testing.T) {
 	}
 }
 
+func TestPresentationUnmarshalDuplicateStsc(t *testing.T) {
+	enc := bytes.Clone(casesPresentation[0].enc)
+
+	// Replace the optional ctts box with an empty stsc and padding. This leaves
+	// the original stsc and the media offsets intact.
+	pos := bytes.Index(enc, []byte("ctts"))
+	require.GreaterOrEqual(t, pos, 4)
+	box := enc[pos-4:]
+	size := binary.BigEndian.Uint32(box)
+	require.GreaterOrEqual(t, size, uint32(24))
+	binary.BigEndian.PutUint32(box, 16)
+	copy(box[4:8], "stsc")
+	clear(box[8:16])
+	binary.BigEndian.PutUint32(box[16:], size-16)
+	copy(box[20:24], "free")
+
+	var p pmp4.Presentation
+	require.EqualError(t, p.Unmarshal(bytes.NewReader(enc)), "unexpected box 'stsc'")
+}
+
 func FuzzPresentationUnmarshal(f *testing.F) {
 	for _, ca := range casesPresentation {
 		f.Add(ca.enc)
