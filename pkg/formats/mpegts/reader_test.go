@@ -1410,6 +1410,48 @@ func TestReader(t *testing.T) {
 	}
 }
 
+func TestReaderOptionalCallbacks(t *testing.T) {
+	var buf bytes.Buffer
+	w := &mpegts.Writer{
+		W: &buf,
+		Tracks: []*mpegts.Track{
+			{Codec: &codecs.H264{}},
+			{Codec: &codecs.H264{}},
+		},
+	}
+	require.NoError(t, w.Initialize())
+
+	au := [][]byte{{0x65, 0x01}}
+	require.NoError(t, w.WriteH264(w.Tracks[0], 90000, 90000, au))
+	require.NoError(t, w.WriteH264(w.Tracks[1], 180000, 180000, au))
+
+	r := &mpegts.Reader{R: &buf}
+	require.NoError(t, r.Initialize())
+	require.Len(t, r.Tracks(), 2)
+
+	var receivedPTS []int64
+	for _, track := range r.Tracks() {
+		if track.PID == w.Tracks[1].PID {
+			r.OnDataH264(track, func(pts int64, _ int64, _ [][]byte) error {
+				receivedPTS = append(receivedPTS, pts)
+				return nil
+			})
+		}
+	}
+	r.OnDecodeError(func(err error) {
+		t.Errorf("unexpected decode error: %v", err)
+	})
+
+	for {
+		err := r.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		require.NoError(t, err)
+	}
+	require.Equal(t, []int64{180000}, receivedPTS)
+}
+
 func TestReaderKLVAsync(t *testing.T) {
 	input := []*astits.Packet{
 		{ // PMT
