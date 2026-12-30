@@ -193,6 +193,11 @@ func (h *Header) Unmarshal(buf []byte) error {
 	return nil
 }
 
+// IsRandomAccess reports whether the decoded header describes a random access point.
+func (h Header) IsRandomAccess() bool {
+	return !h.ShowExistingFrame && !h.NonKeyFrame
+}
+
 // Width returns the video width.
 func (h Header) Width() int {
 	if h.FrameSize == nil {
