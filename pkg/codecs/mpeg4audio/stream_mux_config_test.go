@@ -169,6 +169,22 @@ func TestStreamMuxConfigMarshal(t *testing.T) {
 	}
 }
 
+func TestStreamMuxConfigMarshalInvalidAudioSpecificConfig(t *testing.T) {
+	config := mpeg4audio.StreamMuxConfig{
+		Programs: []*mpeg4audio.StreamMuxConfigProgram{{
+			Layers: []*mpeg4audio.StreamMuxConfigLayer{{
+				AudioSpecificConfig: &mpeg4audio.AudioSpecificConfig{
+					Type:          mpeg4audio.ObjectTypeAACLC,
+					SampleRate:    48000,
+					ChannelConfig: 8,
+				},
+			}},
+		}},
+	}
+	_, err := config.Marshal()
+	require.EqualError(t, err, "unsupported channel configuration (8)")
+}
+
 func FuzzStreamMuxConfigUnmarshal(f *testing.F) {
 	for _, ca := range streamMuxConfigCases {
 		f.Add(ca.enc)

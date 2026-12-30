@@ -1103,7 +1103,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <fLaC>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
-					Type: amp4.StrToBoxType("fLaC"),
+					Type: amp4.BoxTypeFLaC(),
 				},
 				DataReferenceIndex: 1,
 			},
@@ -1132,9 +1132,13 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.MPEG4Audio:
-		var channelCount uint16
+		enc, err := codec.Config.Marshal()
+		if err != nil {
+			return err
+		}
 
-		if codec.Config.ChannelCount != 0 { //nolint:staticcheck
+		var channelCount uint16
+		if codec.Config.ChannelConfig == 0 && codec.Config.ChannelCount != 0 { //nolint:staticcheck
 			channelCount = uint16(codec.Config.ChannelCount) //nolint:staticcheck
 		} else {
 			switch {
@@ -1143,13 +1147,14 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 
 			case codec.Config.ChannelConfig == 7:
 				channelCount = 8
-
-			default:
-				return fmt.Errorf("MPEG-4 audio channelConfig = 0 is not supported (yet)")
 			}
 		}
 
-		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <mp4a>
+		if channelCount == 0 {
+			return fmt.Errorf("MPEG-4 audio channelConfig = 0 is not supported (yet)")
+		}
+
+		_, err = w.WriteBoxStart(&amp4.AudioSampleEntry{ // <mp4a>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
 					Type: amp4.BoxTypeMp4a(),
@@ -1163,8 +1168,6 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		if err != nil {
 			return err
 		}
-
-		enc, _ := codec.Config.Marshal()
 
 		_, err = w.WriteBox(&amp4.Esds{ // <esds/>
 			Descriptors: []amp4.Descriptor{
@@ -1298,7 +1301,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <ec-3>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
-					Type: amp4.StrToBoxType("ec-3"),
+					Type: amp4.BoxTypeEC3(),
 				},
 				DataReferenceIndex: 1,
 			},
