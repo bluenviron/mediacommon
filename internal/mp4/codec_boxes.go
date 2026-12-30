@@ -6,7 +6,9 @@ import (
 
 	amp4 "github.com/abema/go-mp4"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/ac3"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/av1"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/eac3"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/flac"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
@@ -529,19 +531,6 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 		}
 
-		box, _, err := h.ReadPayload()
-		if err != nil {
-			return nil, err
-		}
-		ac3 := box.(*amp4.AudioSampleEntry)
-
-		r.sampleRate = int(ac3.SampleRate / 65536)
-		if r.sampleRate == 0 {
-			return nil, fmt.Errorf("invalid AC-3 sample rate: 0")
-		}
-
-		r.channelCount = int(ac3.ChannelCount)
-
 		r.state = waitingDac3
 		return boundedExpand(h)
 
@@ -556,35 +545,29 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 		dac3 := box.(*amp4.Dac3)
 
+		if dac3.Fscod > 2 {
+			return nil, fmt.Errorf("invalid AC-3 fscod: %d", dac3.Fscod)
+		}
+
+		lfeOn := dac3.LfeOn != 0
+
 		r.Codec = &codecs.AC3{
-			SampleRate:   r.sampleRate,
-			ChannelCount: r.channelCount,
-			Fscod:        dac3.Fscod, //nolint:staticcheck
+			Fscod:        dac3.Fscod,
 			Bsid:         dac3.Bsid,
 			Bsmod:        dac3.Bsmod,
 			Acmod:        dac3.Acmod,
-			LfeOn:        dac3.LfeOn != 0,
+			LfeOn:        lfeOn,
 			BitRateCode:  dac3.BitRateCode,
+			SampleRate:   ac3.SampleRate(dac3.Fscod),          //nolint:staticcheck
+			ChannelCount: ac3.ChannelCount(dac3.Acmod, lfeOn), //nolint:staticcheck
 		}
+
 		r.state = waitingAdditional
 
 	case "ec-3":
 		if r.state != initial {
 			return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 		}
-
-		box, _, err := h.ReadPayload()
-		if err != nil {
-			return nil, err
-		}
-		eac3 := box.(*amp4.AudioSampleEntry)
-
-		r.sampleRate = int(eac3.SampleRate / 65536)
-		if r.sampleRate == 0 {
-			return nil, fmt.Errorf("invalid E-AC-3 sample rate: 0")
-		}
-
-		r.channelCount = int(eac3.ChannelCount)
 
 		r.state = waitingDec3
 		return boundedExpand(h)
@@ -604,17 +587,36 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			return nil, fmt.Errorf("multi-substream E-AC-3 content is not supported")
 		}
 
-		r.Codec = &codecs.EAC3{
-			SampleRate:   r.sampleRate,
-			ChannelCount: r.channelCount,
-			DataRate:     dec3.DataRate,
-			Asvc:         dec3.IndSubs[0].Asvc != 0,
-			Bsmod:        dec3.IndSubs[0].Bsmod,
-			Acmod:        dec3.IndSubs[0].Acmod,
-			LfeOn:        dec3.IndSubs[0].LfeOn != 0,
-			NumDepSub:    dec3.IndSubs[0].NumDepSub,
-			ChanLoc:      dec3.IndSubs[0].ChanLoc,
+		sub := dec3.IndSubs[0]
+
+		if sub.Fscod > 2 {
+			return nil, fmt.Errorf("invalid E-AC-3 fscod: %d", sub.Fscod)
 		}
+
+		if sub.NumDepSub > 8 {
+			return nil, fmt.Errorf("invalid E-AC-3 dependent substream count: %d", sub.NumDepSub)
+		}
+
+		lfeOn := sub.LfeOn != 0
+
+		channelCount, err := eac3.ChannelCount(sub.Acmod, lfeOn, sub.ChanLoc)
+		if err != nil {
+			return nil, err
+		}
+
+		r.Codec = &codecs.EAC3{
+			Fscod:        sub.Fscod,
+			DataRate:     dec3.DataRate,
+			Asvc:         sub.Asvc != 0,
+			Bsmod:        sub.Bsmod,
+			Acmod:        sub.Acmod,
+			LfeOn:        lfeOn,
+			NumDepSub:    sub.NumDepSub,
+			ChanLoc:      sub.ChanLoc,
+			SampleRate:   eac3.SampleRate(sub.Fscod, 0), //nolint:staticcheck
+			ChannelCount: channelCount,                  //nolint:staticcheck
+		}
+
 		r.state = waitingAdditional
 
 	case "ipcm":
@@ -1253,6 +1255,14 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.AC3:
+		if codec.Fscod > 2 {
+			return fmt.Errorf("invalid AC-3 fscod: %d", codec.Fscod)
+		}
+
+		if codec.Acmod > 7 {
+			return fmt.Errorf("invalid AC-3 audio coding mode: %d", codec.Acmod)
+		}
+
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <ac-3>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
@@ -1260,37 +1270,20 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 				},
 				DataReferenceIndex: 1,
 			},
-			ChannelCount: uint16(codec.ChannelCount),
+			ChannelCount: uint16(ac3.ChannelCount(codec.Acmod, codec.LfeOn)),
 			SampleSize:   16,
-			SampleRate:   uint32(codec.SampleRate * 65536),
+			SampleRate:   uint32(ac3.SampleRate(codec.Fscod)) << 16,
 		})
 		if err != nil {
 			return err
 		}
 
-		var fscod uint8
-		switch codec.SampleRate {
-		case 48000:
-			fscod = 0
-		case 44100:
-			fscod = 1
-		case 32000:
-			fscod = 2
-		default:
-			return fmt.Errorf("unsupported sample rate: %v", codec.SampleRate)
-		}
-
 		_, err = w.WriteBox(&amp4.Dac3{ // <dac3/>
-			Fscod: fscod,
-			Bsid:  codec.Bsid,
-			Bsmod: codec.Bsmod,
-			Acmod: codec.Acmod,
-			LfeOn: func() uint8 {
-				if codec.LfeOn {
-					return 1
-				}
-				return 0
-			}(),
+			Fscod:       codec.Fscod,
+			Bsid:        codec.Bsid,
+			Bsmod:       codec.Bsmod,
+			Acmod:       codec.Acmod,
+			LfeOn:       boolToUint8(codec.LfeOn),
 			BitRateCode: codec.BitRateCode,
 		})
 		if err != nil {
@@ -1298,38 +1291,47 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.EAC3:
-		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <ec-3>
+		if codec.Fscod > 2 {
+			return fmt.Errorf("invalid E-AC-3 fscod: %d", codec.Fscod)
+		}
+
+		if codec.Acmod > 7 {
+			return fmt.Errorf("invalid E-AC-3 audio coding mode: %d", codec.Acmod)
+		}
+
+		if codec.NumDepSub > 8 {
+			return fmt.Errorf("invalid E-AC-3 dependent substream count: %d", codec.NumDepSub)
+		}
+
+		if codec.ChanLoc > 511 || (codec.NumDepSub == 0 && codec.ChanLoc != 0) {
+			return fmt.Errorf("invalid E-AC-3 channel location: %d", codec.ChanLoc)
+		}
+
+		channelCount, err := eac3.ChannelCount(codec.Acmod, codec.LfeOn, codec.ChanLoc)
+		if err != nil {
+			return err
+		}
+
+		_, err = w.WriteBoxStart(&amp4.AudioSampleEntry{ // <ec-3>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
 					Type: amp4.BoxTypeEC3(),
 				},
 				DataReferenceIndex: 1,
 			},
-			ChannelCount: uint16(codec.ChannelCount),
+			ChannelCount: uint16(channelCount),
 			SampleSize:   16,
-			SampleRate:   uint32(codec.SampleRate * 65536),
+			SampleRate:   uint32(eac3.SampleRate(codec.Fscod, 0)) << 16,
 		})
 		if err != nil {
 			return err
-		}
-
-		var fscod uint8
-		switch codec.SampleRate {
-		case 48000:
-			fscod = 0
-		case 44100:
-			fscod = 1
-		case 32000:
-			fscod = 2
-		default:
-			return fmt.Errorf("unsupported sample rate: %v", codec.SampleRate)
 		}
 
 		_, err = w.WriteBox(&amp4.Dec3{
 			DataRate:  codec.DataRate,
 			NumIndSub: 0,
 			IndSubs: []amp4.Dec3IndSub{{
-				Fscod:     fscod,
+				Fscod:     codec.Fscod,
 				Bsid:      16,
 				Asvc:      boolToUint8(codec.Asvc),
 				Bsmod:     codec.Bsmod,

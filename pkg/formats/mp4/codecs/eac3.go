@@ -3,14 +3,14 @@ package codecs
 // EAC3 is the E-AC-3 (Enhanced AC-3 / Dolby Digital Plus) codec.
 // Fields are based on the dec3 (EC3SpecificBox) structure per ETSI TS 102 366.
 type EAC3 struct {
-	SampleRate   int
-	ChannelCount int
-
 	// DataRate is the data rate in kbps (from dec3 data_rate field, 13 bits).
 	DataRate uint16
 
 	// Fields below are for the first (primary) independent substream.
 	// For multi-substream content, additional parsing would be needed.
+
+	// Fscod is the sample rate code (0–2).
+	Fscod uint8
 
 	// Asvc indicates if this is an associated audio service (1 bit).
 	Asvc bool
@@ -31,6 +31,12 @@ type EAC3 struct {
 	// ChanLoc is the channel location bitmap for dependent substreams (9 bits).
 	// Only valid when NumDepSub > 0.
 	ChanLoc uint16
+
+	// Deprecated: use Fscod instead.
+	SampleRate int
+
+	// Deprecated: use Acmod, LfeOn and ChanLoc instead.
+	ChannelCount int
 }
 
 // IsVideo implements Codec.
