@@ -2,6 +2,7 @@ package codecs
 
 // MPEG4Video is a MPEG-4 Video codec.
 type MPEG4Video struct {
+	// non-empty.
 	Config []byte
 }
 

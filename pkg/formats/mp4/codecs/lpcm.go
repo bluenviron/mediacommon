@@ -3,8 +3,14 @@ package codecs
 // LPCM is the LPCM codec.
 type LPCM struct {
 	LittleEndian bool
-	BitDepth     int
-	SampleRate   int
+
+	// either 8, 16, 24 or 32.
+	BitDepth int
+
+	// >= 1 and <= 65535.
+	SampleRate int
+
+	// >= 1 and <= 65535.
 	ChannelCount int
 }
 

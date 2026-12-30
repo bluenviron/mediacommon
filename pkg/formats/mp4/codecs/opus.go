@@ -2,6 +2,7 @@ package codecs
 
 // Opus is the Opus codec.
 type Opus struct {
+	// >= 1 and <= 8.
 	ChannelCount int
 }
 
