@@ -108,26 +108,6 @@ var audioSpecificConfigCases = []struct {
 		},
 	},
 	{
-		"aac-ssr 44.1khz stereo",
-		[]byte{0x1a, 0x10},
-		mpeg4audio.AudioSpecificConfig{
-			Type:          mpeg4audio.ObjectTypeAACSSR,
-			SampleRate:    44100,
-			ChannelConfig: 2,
-			ChannelCount:  2,
-		},
-	},
-	{
-		"aac-ltp 44.1khz stereo",
-		[]byte{0x22, 0x10},
-		mpeg4audio.AudioSpecificConfig{
-			Type:          mpeg4audio.ObjectTypeAACLTP,
-			SampleRate:    44100,
-			ChannelConfig: 2,
-			ChannelCount:  2,
-		},
-	},
-	{
 		"sbr (he-aac v1) 44.1khz mono",
 		[]byte{0x2b, 0x8a, 0x08, 0x00},
 		mpeg4audio.AudioSpecificConfig{
@@ -275,6 +255,14 @@ func TestAudioSpecificConfigMarshalErrors(t *testing.T) {
 			"object type overflow",
 			mpeg4audio.AudioSpecificConfig{Type: 34, SampleRate: 48000},
 			"unsupported object type: 34",
+		},
+		{
+			"aac-main with extension",
+			mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACMain, SampleRate: 24000,
+				ExtensionType: mpeg4audio.ObjectTypeSBR, ExtensionSampleRate: 48000,
+			},
+			"unsupported object type: 1",
 		},
 		{
 			"zero sample rate",

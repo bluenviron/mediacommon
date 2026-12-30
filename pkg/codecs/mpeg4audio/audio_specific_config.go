@@ -74,7 +74,7 @@ func (c *AudioSpecificConfig) unmarshalBits(buf []byte, pos *int) error {
 	c.Type = ObjectType(tmp)
 
 	switch c.Type {
-	case ObjectTypeAACMain, ObjectTypeAACLC, ObjectTypeAACSSR, ObjectTypeAACLTP, ObjectTypeSBR, ObjectTypePS:
+	case ObjectTypeAACMain, ObjectTypeAACLC, ObjectTypeSBR, ObjectTypePS:
 	default:
 		return fmt.Errorf("unsupported object type: %d", c.Type)
 	}
@@ -253,7 +253,9 @@ func (c AudioSpecificConfig) Marshal() ([]byte, error) {
 }
 
 func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
-	if c.Type != ObjectTypeAACLC {
+	hasExtension := c.ExtensionType != 0
+
+	if c.Type != ObjectTypeAACLC && (c.Type != ObjectTypeAACMain || hasExtension) {
 		return fmt.Errorf("unsupported object type: %d", c.Type)
 	}
 
@@ -278,7 +280,6 @@ func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
 		return fmt.Errorf("unsupported channel configuration (%d)", c.ChannelConfig)
 	}
 
-	hasExtension := c.ExtensionType != 0
 	if hasExtension {
 		if c.ExtensionType != ObjectTypeSBR && c.ExtensionType != ObjectTypePS {
 			return fmt.Errorf("unsupported extension object type: %d", c.ExtensionType)
