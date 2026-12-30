@@ -160,15 +160,8 @@ func TestAudioSpecificConfigUnmarshal(t *testing.T) {
 }
 
 func TestAudioSpecificConfigUnmarshalZeroSampleRate(t *testing.T) {
-	enc, err := mpeg4audio.AudioSpecificConfig{
-		Type:          mpeg4audio.ObjectTypeAACLC,
-		SampleRate:    0,
-		ChannelConfig: 2,
-	}.Marshal()
-	require.NoError(t, err)
-
 	var dec mpeg4audio.AudioSpecificConfig
-	require.EqualError(t, dec.Unmarshal(enc), "invalid sample rate: 0")
+	require.EqualError(t, dec.Unmarshal([]byte{0x17, 0x80, 0x00, 0x00, 0x10}), "invalid sample rate: 0")
 }
 
 func TestAudioSpecificConfigUnmarshalZeroExtensionSampleRate(t *testing.T) {
@@ -222,14 +215,94 @@ func TestAudioSpecificConfigMarshal(t *testing.T) {
 	}
 }
 
-func TestAudioSpecificConfigMarshalErrors(t *testing.T) {
-	// Invalid channel count should error
-	_, err := mpeg4audio.AudioSpecificConfig{
+func TestAudioSpecificConfigMarshalLegacyChannelCount(t *testing.T) {
+	enc, err := mpeg4audio.AudioSpecificConfig{
 		Type:         mpeg4audio.ObjectTypeAACLC,
-		SampleRate:   44100,
-		ChannelCount: 9,
+		SampleRate:   48000,
+		ChannelCount: 8,
 	}.Marshal()
-	require.Error(t, err)
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x11, 0xb8}, enc)
+}
+
+func TestAudioSpecificConfigMarshalChannelConfigPrecedence(t *testing.T) {
+	enc, err := mpeg4audio.AudioSpecificConfig{
+		Type:          mpeg4audio.ObjectTypeAACLC,
+		SampleRate:    48000,
+		ChannelConfig: 2,
+		ChannelCount:  1,
+	}.Marshal()
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x11, 0x90}, enc)
+}
+
+func TestAudioSpecificConfigMarshalErrors(t *testing.T) {
+	for _, ca := range []struct {
+		name    string
+		config  mpeg4audio.AudioSpecificConfig
+		wantErr string
+	}{
+		{
+			"object type overflow",
+			mpeg4audio.AudioSpecificConfig{Type: 34, SampleRate: 48000},
+			"unsupported object type: 34",
+		},
+		{
+			"zero sample rate",
+			mpeg4audio.AudioSpecificConfig{Type: mpeg4audio.ObjectTypeAACLC},
+			"invalid sample rate: 0",
+		},
+		{
+			"sample rate overflow",
+			mpeg4audio.AudioSpecificConfig{Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 1 << 24},
+			"invalid sample rate: 16777216",
+		},
+		{
+			"reserved channel configuration",
+			mpeg4audio.AudioSpecificConfig{Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, ChannelConfig: 8},
+			"unsupported channel configuration (8)",
+		},
+		{
+			"invalid legacy channel count",
+			mpeg4audio.AudioSpecificConfig{Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, ChannelCount: 9},
+			"invalid channel count (9)",
+		},
+		{
+			"unsupported extension",
+			mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, ExtensionType: mpeg4audio.ObjectTypeAACLC,
+			},
+			"unsupported extension object type: 2",
+		},
+		{
+			"zero extension sample rate",
+			mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, ExtensionType: mpeg4audio.ObjectTypeSBR,
+			},
+			"invalid extension sample rate: 0",
+		},
+		{
+			"extension sample rate overflow",
+			mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000,
+				ExtensionType: mpeg4audio.ObjectTypePS, ExtensionSampleRate: 1 << 24,
+			},
+			"invalid extension sample rate: 16777216",
+		},
+		{
+			"core coder delay overflow",
+			mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, DependsOnCoreCoder: true, CoreCoderDelay: 1 << 14,
+			},
+			"invalid core coder delay: 16384",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			enc, err := ca.config.Marshal()
+			require.EqualError(t, err, ca.wantErr)
+			require.Nil(t, enc)
+		})
+	}
 }
 
 func FuzzAudioSpecificConfigUnmarshal(f *testing.F) {
@@ -242,12 +315,6 @@ func FuzzAudioSpecificConfigUnmarshal(f *testing.F) {
 		err := conf.Unmarshal(b)
 		if err != nil {
 			return
-		}
-
-		// make sure that sample rates are never zero
-		require.NotZero(t, conf.SampleRate)
-		if conf.ExtensionType == mpeg4audio.ObjectTypeSBR || conf.ExtensionType == mpeg4audio.ObjectTypePS {
-			require.NotZero(t, conf.ExtensionSampleRate)
 		}
 
 		_, err = conf.Marshal()
