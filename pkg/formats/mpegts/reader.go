@@ -1,9 +1,12 @@
 package mpegts
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/asticode/go-astits"
 
@@ -23,6 +26,8 @@ const (
 	// Some audio track parameters come from audio packets.
 	// Big video frames might delay audio packets, therefore we need a sufficiently large buffer.
 	maxRewindedBytes = 10 * 1024 * 1024
+
+	maxH264AnnexBBufferSize = h264.MaxAccessUnitSize + 4*h264.MaxNALUsPerAccessUnit
 )
 
 // ReaderOnDecodeErrorFunc is the prototype of the callback passed to OnDecodeError.
@@ -216,6 +221,53 @@ func splitEAC3Frames(data []byte) ([][]byte, error) {
 	return append(frames, data[start:]), nil
 }
 
+func h264LeadingStartCodeLen(buf []byte) int {
+	switch {
+	case len(buf) >= 4 && buf[0] == 0x00 && buf[1] == 0x00 && buf[2] == 0x00 && buf[3] == 0x01:
+		return 4
+	case len(buf) >= 3 && buf[0] == 0x00 && buf[1] == 0x00 && buf[2] == 0x01:
+		return 3
+	default:
+		return 0
+	}
+}
+
+func findFirstH264StartCode(buf []byte) int {
+	i := bytes.Index(buf, []byte{0x00, 0x00, 0x01})
+	if i == -1 {
+		return -1
+	}
+	if i > 0 && buf[i-1] == 0x00 {
+		return i - 1
+	}
+	return i
+}
+
+// splitNextH264AU concatenates pending and data and splits at the first Annex-B start code
+// whose payload begins in data (including start codes whose zero bytes straddle the PES boundary).
+func splitNextH264AU(pending, data []byte) ([]byte, []byte, bool) {
+	initLen := h264LeadingStartCodeLen(pending)
+	searchFrom := max(initLen, len(pending)-3)
+
+	combined := make([]byte, len(pending)+len(data))
+	copy(combined, pending)
+	copy(combined[len(pending):], data)
+
+	rel := bytes.Index(combined[searchFrom:], []byte{0x00, 0x00, 0x01})
+	if rel == -1 {
+		return combined, nil, false
+	}
+
+	scStart := searchFrom + rel
+	if scStart > initLen && combined[scStart-1] == 0x00 {
+		if len(pending) == initLen || scStart-1 > initLen {
+			scStart--
+		}
+	}
+
+	return combined[:scStart:scStart], combined[scStart:], true
+}
+
 // Reader is a MPEG-TS reader.
 type Reader struct {
 	R io.Reader
@@ -226,6 +278,7 @@ type Reader struct {
 	dem           *robustDemuxer
 	onDecodeError ReaderOnDecodeErrorFunc
 	onData        map[uint16]func(int64, int64, []byte) error
+	onEOF         map[uint16]func() error
 }
 
 // Initialize initializes a Reader.
@@ -254,6 +307,7 @@ func (r *Reader) Initialize() error {
 	r.tracks = tracks
 	r.tracksByPID = make(map[uint16]*Track, len(tracks))
 	r.onData = make(map[uint16]func(int64, int64, []byte) error, len(tracks))
+	r.onEOF = make(map[uint16]func() error, len(tracks))
 
 	for _, track := range tracks {
 		r.tracksByPID[track.PID] = track
@@ -335,9 +389,14 @@ func (r *Reader) OnDataH265(track *Track, cb ReaderOnDataH265Func) {
 
 // OnDataH264 sets a callback that is called when data from an H264 track is received.
 func (r *Reader) OnDataH264(track *Track, cb ReaderOnDataH264Func) {
-	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
+	var pending []byte
+	var pendingPTS int64
+	var pendingDTS int64
+	hasPending := false
+
+	emit := func(pts int64, dts int64, raw []byte) error {
 		var au h264.AnnexB
-		err := au.Unmarshal(data)
+		err := au.Unmarshal(raw)
 		if err != nil {
 			r.onDecodeError(err)
 			return nil
@@ -353,6 +412,86 @@ func (r *Reader) OnDataH264(track *Track, cb ReaderOnDataH264Func) {
 		}
 
 		return cb(pts, dts, au)
+	}
+
+	r.onData[track.PID] = func(pts int64, dts int64, data []byte) error {
+		if !hasPending {
+			scStart := findFirstH264StartCode(data)
+			if scStart == -1 {
+				r.onDecodeError(h264.ErrAnnexBNoInitialDelimiter)
+				return nil
+			}
+
+			trimmed := data[scStart:]
+			if len(trimmed) > maxH264AnnexBBufferSize {
+				r.onDecodeError(fmt.Errorf(
+					"access unit size (%d) is too big, maximum is %d",
+					len(trimmed), h264.MaxAccessUnitSize))
+				return nil
+			}
+
+			pending = slices.Clone(trimmed)
+			pendingPTS = pts
+			pendingDTS = dts
+			hasPending = true
+			return nil
+		}
+
+		if len(data) == 0 {
+			r.onDecodeError(h264.ErrAnnexBNoInitialDelimiter)
+			return nil
+		}
+
+		auBytes, next, found := splitNextH264AU(pending, data)
+		if !found {
+			if len(auBytes) > maxH264AnnexBBufferSize {
+				pending = nil
+				hasPending = false
+				r.onDecodeError(fmt.Errorf(
+					"access unit size (%d) is too big, maximum is %d",
+					len(auBytes), h264.MaxAccessUnitSize))
+				return nil
+			}
+
+			pending = auBytes
+			return nil
+		}
+
+		prevPTS := pendingPTS
+		prevDTS := pendingDTS
+
+		if len(next) > maxH264AnnexBBufferSize {
+			pending = nil
+			hasPending = false
+			err := emit(prevPTS, prevDTS, auBytes)
+			if err != nil {
+				return err
+			}
+			r.onDecodeError(fmt.Errorf(
+				"access unit size (%d) is too big, maximum is %d",
+				len(next), h264.MaxAccessUnitSize))
+			return nil
+		}
+
+		pending = next
+		pendingPTS = pts
+		pendingDTS = dts
+
+		return emit(prevPTS, prevDTS, auBytes)
+	}
+
+	r.onEOF[track.PID] = func() error {
+		if !hasPending {
+			return nil
+		}
+
+		raw := pending
+		pts := pendingPTS
+		dts := pendingDTS
+		pending = nil
+		hasPending = false
+
+		return emit(pts, dts, raw)
 	}
 }
 
@@ -720,6 +859,16 @@ func (r *Reader) OnDataDVBSubtitle(track *Track, cb ReaderOnDataDVBSubtitleFunc)
 func (r *Reader) Read() error {
 	data, err := r.dem.nextData()
 	if err != nil {
+		if errors.Is(err, io.EOF) {
+			for _, tr := range r.tracks {
+				if fn, ok := r.onEOF[tr.PID]; ok {
+					err2 := fn()
+					if err2 != nil {
+						return err2
+					}
+				}
+			}
+		}
 		return err
 	}
 
