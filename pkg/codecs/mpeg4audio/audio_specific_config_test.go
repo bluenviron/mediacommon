@@ -95,7 +95,6 @@ var audioSpecificConfigCases = []struct {
 			Type:          mpeg4audio.ObjectTypeAACLC,
 			SampleRate:    48000,
 			ChannelConfig: 0,
-			ChannelCount:  0, // PCE defines channel layout
 		},
 	},
 	{
