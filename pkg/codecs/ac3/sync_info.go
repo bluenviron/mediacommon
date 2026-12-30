@@ -82,13 +82,8 @@ func (s SyncInfo) FrameSize() int {
 }
 
 // SampleRate returns the frame sample rate.
+//
+// Deprecated: use SampleRate().
 func (s SyncInfo) SampleRate() int {
-	switch s.Fscod {
-	case 0:
-		return 48000
-	case 1:
-		return 44100
-	default:
-		return 32000
-	}
+	return SampleRate(s.Fscod)
 }

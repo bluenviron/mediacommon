@@ -6,26 +6,6 @@ import (
 	"github.com/bluenviron/mediacommon/v2/pkg/bits"
 )
 
-// E-AC-3 sample rate table
-// Index corresponds to fscod value
-var sampleRates = []int{48000, 44100, 32000}
-
-// E-AC-3 sample rate table for fscod2 (when fscod == 0b11)
-var sampleRates2 = []int{24000, 22050, 16000}
-
-// E-AC-3 channel count table based on acmod
-// acmod: audio coding mode
-var acmodChannels = []int{
-	2, // 0b000: 1+1 (dual mono)
-	1, // 0b001: 1/0 (mono)
-	2, // 0b010: 2/0 (stereo)
-	3, // 0b011: 3/0
-	3, // 0b100: 2/1
-	4, // 0b101: 3/1
-	4, // 0b110: 2/2
-	5, // 0b111: 3/2
-}
-
 // SyncInfo is E-AC-3 synchronization information.
 // Specification: ETSI TS 102 366 V1.4.1, Annex E
 type SyncInfo struct {
@@ -45,7 +25,8 @@ type SyncInfo struct {
 	Acmod uint8
 	// Lfeon: LFE channel on
 	Lfeon bool
-	// Bsid: bitstream identification (16 for E-AC-3)
+
+	// Deprecated: always 16.
 	Bsid uint8
 }
 
@@ -112,29 +93,18 @@ func (s SyncInfo) FrameSize() int {
 }
 
 // SampleRate returns the sample rate in Hz.
+//
+// Deprecated: use SampleRate().
 func (s SyncInfo) SampleRate() int {
-	if s.Fscod == 0b11 {
-		if int(s.Fscod2) < len(sampleRates2) {
-			return sampleRates2[s.Fscod2]
-		}
-		return 0
-	}
-	if int(s.Fscod) < len(sampleRates) {
-		return sampleRates[s.Fscod]
-	}
-	return 0
+	return SampleRate(s.Fscod, s.Fscod2)
 }
 
-// ChannelCount returns the number of audio channels.
+// ChannelCount returns the number of channels indicated by Acmod and Lfeon.
+//
+// Deprecated: use ChannelCount().
 func (s SyncInfo) ChannelCount() int {
-	channels := 0
-	if int(s.Acmod) < len(acmodChannels) {
-		channels = acmodChannels[s.Acmod]
-	}
-	if s.Lfeon {
-		channels++
-	}
-	return channels
+	count, _ := ChannelCount(s.Acmod, s.Lfeon, 0) // no dependent channels, so the count cannot exceed 6
+	return count
 }
 
 // NumBlocks returns the number of audio blocks per frame.
