@@ -2688,6 +2688,56 @@ func TestInitMarshalInvalidDolbyParameters(t *testing.T) {
 	}
 }
 
+func TestInitMarshalMPEGVideoObjectType(t *testing.T) {
+	for _, ca := range []struct {
+		name       string
+		config     []byte
+		objectType uint8
+	}{
+		{
+			"MPEG-1",
+			[]byte{0x00, 0x00, 0x01, 0xb3, 0x16, 0x00, 0x90, 0x13, 0xff, 0xff, 0xe0, 0x18},
+			0x6a,
+		},
+		{
+			"MPEG-2",
+			[]byte{
+				0x00, 0x00, 0x01, 0xb3, 0x78, 0x04, 0x38, 0x35, 0xff, 0xff, 0xe0, 0x18,
+				0x00, 0x00, 0x01, 0xb5, 0x14, 0x4a, 0x00, 0x01, 0x00, 0x00,
+			},
+			0x61,
+		},
+		{
+			"incomplete sequence header",
+			[]byte{0x00, 0x00, 0x01, 0xb3, 0x16, 0x00, 0x90, 0x13, 0xff, 0xff, 0xe0},
+			0x61,
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			original := fmp4.Init{Tracks: []*fmp4.InitTrack{{
+				ID:        1,
+				TimeScale: 90000,
+				Codec:     &codecs.MPEG1Video{Config: ca.config},
+			}}}
+			var buf seekablebuffer.Buffer
+			require.NoError(t, original.Marshal(&buf))
+
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), amp4.BoxTypeMp4v(), amp4.BoxTypeEsds(),
+			})
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			config := boxes[0].Payload.(*amp4.Esds).Descriptors[1].DecoderConfigDescriptor
+			require.Equal(t, ca.objectType, config.ObjectTypeIndication)
+
+			var decoded fmp4.Init
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Equal(t, original, decoded)
+		})
+	}
+}
+
 func FuzzInitUnmarshal(f *testing.F) {
 	for _, ca := range casesInit {
 		f.Add(ca.enc)
