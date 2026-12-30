@@ -11,13 +11,15 @@ var magicSignature = []byte{'O', 'p', 'u', 's', 'H', 'e', 'a', 'd'}
 // IDHeader is an Opus identification header.
 // Specification: RFC7845, section 5.1
 type IDHeader struct {
-	Version              uint8
 	ChannelCount         uint8
 	PreSkip              uint16
 	InputSampleRate      uint32
 	OutputGain           uint16
 	ChannelMappingFamily uint8
 	ChannelMappingTable  []uint8
+
+	// Deprecated: always 1, not used during marshaling.
+	Version uint8
 }
 
 // Unmarshal decodes a IDHeader.
