@@ -324,8 +324,15 @@ func TestSyncInfoUnmarshal(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, ca.syncInfo, syncInfo)
 			require.Equal(t, len(ca.enc), syncInfo.FrameSize())
+			require.Equal(t, ca.sampleRate, ac3.SampleRate(syncInfo.Fscod))
 		})
 	}
+}
+
+func TestSyncInfoUnmarshalInvalidFscod(t *testing.T) {
+	var syncInfo ac3.SyncInfo
+	err := syncInfo.Unmarshal([]byte{0x0B, 0x77, 0, 0, 0b11000000}) // fscod=3
+	require.EqualError(t, err, "invalid fscod")
 }
 
 func FuzzSyncInfoUnmarshal(f *testing.F) {
@@ -333,14 +340,14 @@ func FuzzSyncInfoUnmarshal(f *testing.F) {
 		f.Add(ca.enc)
 	}
 
-	f.Fuzz(func(_ *testing.T, b []byte) {
+	f.Fuzz(func(t *testing.T, b []byte) {
 		var syncInfo ac3.SyncInfo
 		err := syncInfo.Unmarshal(b)
 		if err != nil {
 			return
 		}
 
-		syncInfo.FrameSize()
-		syncInfo.SampleRate() //nolint:staticcheck
+		require.Positive(t, syncInfo.FrameSize())
+		require.Positive(t, ac3.SampleRate(syncInfo.Fscod))
 	})
 }

@@ -52,23 +52,8 @@ func (b *BSI) Unmarshal(buf []byte) error {
 }
 
 // ChannelCount returns the channel count.
+//
+// Deprecated: use ChannelCount().
 func (b BSI) ChannelCount() int {
-	var n int
-	switch b.Acmod {
-	case 0b001:
-		n = 1
-	case 0b010, 0b000:
-		n = 2
-	case 0b011, 0b100:
-		n = 3
-	case 0b101, 0b110:
-		n = 4
-	default:
-		n = 5
-	}
-
-	if b.LfeOn {
-		return n + 1
-	}
-	return n
+	return ChannelCount(b.Acmod, b.LfeOn)
 }

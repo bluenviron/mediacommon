@@ -24,13 +24,13 @@ func FuzzBSIUnmarshal(f *testing.F) {
 		f.Add(ca.enc[5:])
 	}
 
-	f.Fuzz(func(_ *testing.T, b []byte) {
+	f.Fuzz(func(t *testing.T, b []byte) {
 		var bsi ac3.BSI
 		err := bsi.Unmarshal(b)
 		if err != nil {
 			return
 		}
 
-		bsi.ChannelCount() //nolint:staticcheck
+		require.Positive(t, ac3.ChannelCount(bsi.Acmod, bsi.LfeOn))
 	})
 }
