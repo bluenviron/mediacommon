@@ -1281,8 +1281,8 @@ var casesInit = []struct {
 					ID:        1,
 					TimeScale: 90000,
 					Codec: &codecs.AC3{
-						SampleRate:   48000,
-						ChannelCount: 6,
+						SampleRate:   48000, //nolint:staticcheck
+						ChannelCount: 6,     //nolint:staticcheck
 						Bsid:         0x8,
 						Bsmod:        0x0,
 						Acmod:        0x7,
@@ -1378,8 +1378,8 @@ var casesInit = []struct {
 					ID:        1,
 					TimeScale: 90000,
 					Codec: &codecs.EAC3{
-						SampleRate:   48000,
-						ChannelCount: 6, // 5.1 surround
+						SampleRate:   48000, //nolint:staticcheck
+						ChannelCount: 6,     //nolint:staticcheck // 5.1 surround
 						DataRate:     640,
 						Asvc:         false,
 						Bsmod:        0,
@@ -1453,7 +1453,7 @@ var casesInit = []struct {
 			0x00, 0x00, 0x08, 0x00, 0x10, 0x00, 0x00, 0x00,
 			0x00, 0xbb, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
 			0x0e, 0x64, 0x65, 0x63, 0x33, 0x18, 0x00, 0x20,
-			0x0f, 0x02, 0x18, 0x00, 0x00, 0x00, 0x14, 0x62,
+			0x0f, 0x02, 0x02, 0x00, 0x00, 0x00, 0x14, 0x62,
 			0x74, 0x72, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00,
 			0x01, 0xf7, 0x39, 0x00, 0x01, 0xf7, 0x39, 0x00,
 			0x00, 0x00, 0x10, 0x73, 0x74, 0x74, 0x73, 0x00,
@@ -1477,15 +1477,15 @@ var casesInit = []struct {
 					ID:        1,
 					TimeScale: 90000,
 					Codec: &codecs.EAC3{
-						SampleRate:   48000,
-						ChannelCount: 8, // 7.1 surround
+						SampleRate:   48000, //nolint:staticcheck
+						ChannelCount: 8,     //nolint:staticcheck // 7.1 surround
 						DataRate:     768,
 						Asvc:         false,
 						Bsmod:        0,
 						Acmod:        7,
 						LfeOn:        true,
-						NumDepSub:    1,           // 1 dependent substream
-						ChanLoc:      0b000011000, // Lrs, Rrs positions
+						NumDepSub:    1,      // 1 dependent substream
+						ChanLoc:      1 << 1, // Lrs/Rrs pair
 					},
 				},
 			},
@@ -2604,6 +2604,86 @@ func TestInitMarshalEmptyParameters(t *testing.T) {
 			var buf seekablebuffer.Buffer
 			err := i.Marshal(&buf)
 			require.Error(t, err)
+		})
+	}
+}
+
+func TestInitMarshalDolbySampleRates(t *testing.T) {
+	for fscod, rate := range []int{48000, 44100, 32000} {
+		t.Run(strconv.Itoa(rate), func(t *testing.T) {
+			original := fmp4.Init{Tracks: []*fmp4.InitTrack{
+				{ID: 1, TimeScale: uint32(rate), Codec: &codecs.AC3{
+					Fscod: uint8(fscod), Acmod: 7, LfeOn: true,
+					SampleRate: 96000, ChannelCount: 1, //nolint:staticcheck // intentionally conflicting legacy fields
+				}},
+				{ID: 2, TimeScale: uint32(rate), Codec: &codecs.EAC3{
+					Fscod: uint8(fscod), Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
+					SampleRate: 96000, ChannelCount: 1, //nolint:staticcheck // intentionally conflicting legacy fields
+				}},
+			}}
+			var buf seekablebuffer.Buffer
+			require.NoError(t, original.Marshal(&buf))
+
+			var decoded fmp4.Init
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Len(t, decoded.Tracks, 2)
+			require.Equal(t, &codecs.AC3{
+				Fscod: uint8(fscod), Acmod: 7, LfeOn: true,
+				SampleRate: rate, ChannelCount: 6, //nolint:staticcheck
+			}, decoded.Tracks[0].Codec)
+			require.Equal(t, &codecs.EAC3{
+				Fscod: uint8(fscod), Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
+				SampleRate: rate, ChannelCount: 8, //nolint:staticcheck
+			}, decoded.Tracks[1].Codec)
+
+			for _, ca := range []struct {
+				boxType  amp4.BoxType
+				channels uint16
+			}{
+				{amp4.BoxTypeAC3(), 6},
+				{amp4.BoxTypeEC3(), 8},
+			} {
+				boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, amp4.BoxPath{
+					amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+					amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), ca.boxType,
+				})
+				require.NoError(t, err)
+				require.Len(t, boxes, 1)
+				entry := boxes[0].Payload.(*amp4.AudioSampleEntry)
+				require.Equal(t, ca.channels, entry.ChannelCount)
+				require.Equal(t, uint32(rate)<<16, entry.SampleRate)
+			}
+		})
+	}
+}
+
+func TestInitMarshalInvalidDolbyParameters(t *testing.T) {
+	for _, ca := range []struct {
+		name    string
+		codec   codecs.Codec
+		wantErr string
+	}{
+		{"AC-3 reserved fscod", &codecs.AC3{Fscod: 3}, "invalid AC-3 fscod: 3"},
+		{"AC-3 audio coding mode", &codecs.AC3{Acmod: 8}, "invalid AC-3 audio coding mode: 8"},
+		{"E-AC-3 reserved fscod", &codecs.EAC3{Fscod: 3}, "invalid E-AC-3 fscod: 3"},
+		{"E-AC-3 audio coding mode", &codecs.EAC3{Acmod: 8}, "invalid E-AC-3 audio coding mode: 8"},
+		{"E-AC-3 dependent substream count", &codecs.EAC3{NumDepSub: 9}, "invalid E-AC-3 dependent substream count: 9"},
+		{"E-AC-3 channel location", &codecs.EAC3{NumDepSub: 1, ChanLoc: 512}, "invalid E-AC-3 channel location: 512"},
+		{
+			"E-AC-3 channel location without dependent substreams",
+			&codecs.EAC3{ChanLoc: 2},
+			"invalid E-AC-3 channel location: 2",
+		},
+		{
+			"E-AC-3 channel count",
+			&codecs.EAC3{Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 0x77},
+			"invalid E-AC-3 channel count: 17",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			init := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 48000, Codec: ca.codec}}}
+			var buf seekablebuffer.Buffer
+			require.EqualError(t, init.Marshal(&buf), ca.wantErr)
 		})
 	}
 }

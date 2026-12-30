@@ -230,8 +230,8 @@ var casesPresentation = []struct {
 					ID:        10,
 					TimeScale: 90000,
 					Codec: &codecs.AC3{
-						SampleRate:   48000,
-						ChannelCount: 6,
+						SampleRate:   48000, //nolint:staticcheck
+						ChannelCount: 6,     //nolint:staticcheck
 						Bsid:         0x8,
 						Bsmod:        0x0,
 						Acmod:        0x7,
@@ -3154,18 +3154,6 @@ func TestPresentationUnmarshalZeroAudioSampleEntryRate(t *testing.T) {
 			"invalid MP4A sample rate: 0",
 		},
 		{
-			"AC-3",
-			&codecs.AC3{SampleRate: 48000, ChannelCount: 1},
-			amp4.BoxTypeAC3(),
-			"invalid AC-3 sample rate: 0",
-		},
-		{
-			"E-AC-3",
-			&codecs.EAC3{SampleRate: 48000, ChannelCount: 1},
-			amp4.BoxTypeEC3(),
-			"invalid E-AC-3 sample rate: 0",
-		},
-		{
 			"LPCM",
 			&codecs.LPCM{SampleRate: 48000, ChannelCount: 1, BitDepth: 16},
 			amp4.BoxTypeIpcm(),
@@ -3224,6 +3212,72 @@ func TestPresentationUnmarshalZeroAudioSampleEntryRate(t *testing.T) {
 			require.Len(t, decoded.Tracks, 1)
 			require.IsType(t, &codecs.MPEG4Audio{}, decoded.Tracks[0].Codec)
 			require.Equal(t, 96000, decoded.Tracks[0].Codec.(*codecs.MPEG4Audio).Config.SampleRate)
+		})
+	}
+}
+
+func TestPresentationUnmarshalDolbySampleEntryFields(t *testing.T) {
+	clearDolbySampleEntryFields := func(entry *amp4.AudioSampleEntry) {
+		entry.ChannelCount = 0
+		entry.SampleSize = 0
+		entry.SampleRate = 0
+	}
+	for _, ca := range []struct {
+		name  string
+		codec codecs.Codec
+		path  amp4.BoxPath
+	}{
+		{
+			"AC-3 ignores zero sample entry fields",
+			&codecs.AC3{Fscod: 2, Acmod: 7, LfeOn: true, SampleRate: 32000, ChannelCount: 6}, //nolint:staticcheck
+			amp4.BoxPath{amp4.BoxTypeAC3()},
+		},
+		{
+			"E-AC-3 ignores zero sample entry fields",
+			&codecs.EAC3{
+				Fscod: 2, Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
+				SampleRate: 32000, ChannelCount: 8, //nolint:staticcheck
+			},
+			amp4.BoxPath{amp4.BoxTypeEC3()},
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			p := pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
+					ID:        1,
+					TimeScale: 48000,
+					Codec:     ca.codec,
+					Samples: []*pmp4.Sample{{
+						Duration:    1,
+						PayloadSize: 2,
+						GetPayload: func() ([]byte, error) {
+							return []byte{0, 0}, nil
+						},
+					}},
+				}},
+			}
+			var buf bytes.Buffer
+			require.NoError(t, p.Marshal(&buf))
+
+			path := amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(),
+			}
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, append(path, ca.path...))
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			box := boxes[0]
+			clearDolbySampleEntryFields(box.Payload.(*amp4.AudioSampleEntry))
+
+			var payload bytes.Buffer
+			_, err = amp4.Marshal(&payload, box.Payload, box.Info.Context)
+			require.NoError(t, err)
+			copy(buf.Bytes()[box.Info.Offset+box.Info.HeaderSize:], payload.Bytes())
+
+			var decoded pmp4.Presentation
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Len(t, decoded.Tracks, 1)
+			require.Equal(t, ca.codec, decoded.Tracks[0].Codec)
 		})
 	}
 }
