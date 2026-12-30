@@ -1,6 +1,7 @@
 package mpeg4audio_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -243,6 +244,18 @@ func TestAudioSpecificConfigMarshalChannelConfigPrecedence(t *testing.T) {
 	}.Marshal()
 	require.NoError(t, err)
 	require.Equal(t, []byte{0x11, 0x90}, enc)
+}
+
+func TestAudioSpecificConfigMarshalADTSTypes(t *testing.T) {
+	for _, typ := range []mpeg4audio.ObjectType{3, 4} {
+		conf := mpeg4audio.AudioSpecificConfig{Type: typ, SampleRate: 48000, ChannelConfig: 2}
+		enc, err := conf.Marshal()
+		require.NoError(t, err)
+		require.Equal(t, []byte{byte(typ)<<3 | 1, 0x90}, enc)
+
+		err = conf.Unmarshal(enc)
+		require.EqualError(t, err, fmt.Sprintf("unsupported object type: %d", typ))
+	}
 }
 
 func TestAudioSpecificConfigMarshalErrors(t *testing.T) {

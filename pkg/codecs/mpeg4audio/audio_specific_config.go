@@ -255,7 +255,8 @@ func (c AudioSpecificConfig) Marshal() ([]byte, error) {
 func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
 	hasExtension := c.ExtensionType != 0
 
-	if c.Type != ObjectTypeAACLC && (c.Type != ObjectTypeAACMain || hasExtension) {
+	// ADTS streams can also contain AAC SSR (3) and LTP (4).
+	if c.Type != ObjectTypeAACLC && (c.Type < ObjectTypeAACMain || c.Type > 4 || hasExtension) {
 		return fmt.Errorf("unsupported object type: %d", c.Type)
 	}
 
