@@ -1,6 +1,7 @@
 package flac_test
 
 import (
+	"bytes"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -100,6 +101,41 @@ func TestStreamInfoMarshal(t *testing.T) {
 	}
 }
 
+func TestStreamInfoMarshalMaxSampleRate(t *testing.T) {
+	info := streamInfoCases[0].dec
+	info.SampleRate = (1 << 20) - 1
+
+	enc, err := info.Marshal()
+	require.NoError(t, err)
+
+	var dec flac.StreamInfo
+	require.NoError(t, dec.Unmarshal(enc))
+	require.Equal(t, info, dec)
+}
+
+func TestStreamInfoMarshalInvalidParameters(t *testing.T) {
+	for _, ca := range []struct {
+		name         string
+		sampleRate   uint32
+		channelCount uint8
+		bitDepth     uint8
+		wantErr      string
+	}{
+		{"zero sample rate", 0, 1, 16, "invalid SampleRate: 0"},
+		{"sample rate too high", 1 << 20, 1, 16, "invalid SampleRate: 1048576"},
+		{"zero channels", 48000, 0, 16, "invalid ChannelCount: 0"},
+		{"too many channels", 48000, 9, 16, "invalid ChannelCount: 9"},
+		{"bit depth too low", 48000, 1, 3, "invalid BitDepth: 3"},
+		{"bit depth too high", 48000, 1, 33, "invalid BitDepth: 33"},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			info := flac.StreamInfo{SampleRate: ca.sampleRate, ChannelCount: ca.channelCount, BitDepth: ca.bitDepth}
+			_, err := info.Marshal()
+			require.EqualError(t, err, ca.wantErr)
+		})
+	}
+}
+
 func TestStreamInfoUnmarshal(t *testing.T) {
 	for _, ca := range streamInfoCases {
 		t.Run(ca.name, func(t *testing.T) {
@@ -112,10 +148,11 @@ func TestStreamInfoUnmarshal(t *testing.T) {
 }
 
 func TestStreamInfoUnmarshalZeroSampleRate(t *testing.T) {
-	info := streamInfoCases[0].dec
-	info.SampleRate = 0
-	enc, err := info.Marshal()
-	require.NoError(t, err)
+	enc := bytes.Clone(streamInfoCases[0].enc)
+	// The sample rate occupies the first 20 bits starting at byte 10.
+	enc[10] = 0
+	enc[11] = 0
+	enc[12] &= 0x0f
 
 	var s flac.StreamInfo
 	require.EqualError(t, s.Unmarshal(enc), "invalid sample rate: 0")
@@ -132,8 +169,6 @@ func FuzzStreamInfoUnmarshal(f *testing.F) {
 		if err != nil {
 			return
 		}
-
-		require.NotZero(t, s.SampleRate)
 
 		_, err = s.Marshal()
 		require.NoError(t, err)
