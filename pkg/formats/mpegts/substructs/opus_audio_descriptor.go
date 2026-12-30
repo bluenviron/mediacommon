@@ -64,7 +64,10 @@ type OpusAudioDescriptor struct {
 	// Only when ChannelConfigCode == 0x81 and MappingFamily > 0. >= 0 and <= StreamCount.
 	CoupledStreamCount int
 
-	// Only when ChannelConfigCode == 0x81 and MappingFamily > 0. len(ChannelMapping) == StreamCount.
+	// Only when ChannelConfigCode == 0x81 and MappingFamily > 0. len(ChannelMapping2) == ExplicitChannelCount
+	ChannelMapping2 []uint16
+
+	// Deprecated: use ChannelMapping2 instead.
 	ChannelMapping []byte
 }
 
@@ -75,6 +78,8 @@ func (d *OpusAudioDescriptor) Unmarshal(buf []byte) error {
 	}
 
 	d.ChannelConfigCode = buf[0]
+	d.ChannelMapping = nil
+	d.ChannelMapping2 = nil
 
 	if d.ChannelConfigCode == 0x81 {
 		if len(buf) < 3 {
@@ -134,9 +139,10 @@ func (d *OpusAudioDescriptor) Unmarshal(buf []byte) error {
 		codedChannels := d.StreamCount + d.CoupledStreamCount
 		mappingBits := ceilLog2(codedChannels + 1)
 		silence := (uint64(1) << mappingBits) - 1
+		d.ChannelMapping2 = make([]uint16, d.ExplicitChannelCount)
 		d.ChannelMapping = make([]byte, d.ExplicitChannelCount)
 
-		for i := range d.ChannelMapping {
+		for i := range d.ChannelMapping2 {
 			var v uint64
 			v, err = bits.ReadBits(buf, &pos, mappingBits)
 			if err != nil {
@@ -147,10 +153,7 @@ func (d *OpusAudioDescriptor) Unmarshal(buf []byte) error {
 				return fmt.Errorf("invalid channel_mapping entry: %d", v)
 			}
 
-			if v > math.MaxUint8 {
-				return fmt.Errorf("unsupported channel_mapping entry: %d does not fit in a byte", v)
-			}
-
+			d.ChannelMapping2[i] = uint16(v)
 			d.ChannelMapping[i] = byte(v)
 		}
 	} else if _, ok := channelConfigTable[d.ChannelConfigCode]; !ok {
@@ -201,16 +204,24 @@ func (d OpusAudioDescriptor) Marshal() ([]byte, error) {
 		return nil, fmt.Errorf("invalid Opus coupled stream count: %d", d.CoupledStreamCount)
 	}
 
-	if len(d.ChannelMapping) != d.ExplicitChannelCount {
+	mapping := d.ChannelMapping2
+	if mapping == nil {
+		mapping = make([]uint16, len(d.ChannelMapping))
+		for i, v := range d.ChannelMapping {
+			mapping[i] = uint16(v)
+		}
+	}
+
+	if len(mapping) != d.ExplicitChannelCount {
 		return nil, fmt.Errorf("invalid Opus channel mapping length: %d, expected %d",
-			len(d.ChannelMapping), d.ExplicitChannelCount)
+			len(mapping), d.ExplicitChannelCount)
 	}
 
 	codedChannels := d.StreamCount + d.CoupledStreamCount
 	bitsPerMapping := ceilLog2(codedChannels + 1)
 	silence := (1 << bitsPerMapping) - 1
 
-	for _, entry := range d.ChannelMapping {
+	for _, entry := range mapping {
 		if int(entry) >= codedChannels && int(entry) != silence {
 			return nil, fmt.Errorf("invalid Opus channel mapping entry: %d", entry)
 		}
@@ -233,7 +244,7 @@ func (d OpusAudioDescriptor) Marshal() ([]byte, error) {
 
 	bits.WriteBitsUnsafe(packed, &pos, uint64(d.CoupledStreamCount), bitsForCoupled)
 
-	for _, entry := range d.ChannelMapping {
+	for _, entry := range mapping {
 		bits.WriteBitsUnsafe(packed, &pos, uint64(entry), bitsPerMapping)
 	}
 
