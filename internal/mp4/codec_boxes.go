@@ -1,6 +1,7 @@
 package mp4
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 
@@ -18,6 +19,20 @@ import (
 
 // ErrReadEnded is returned when reading codec boxes has ended.
 var ErrReadEnded = fmt.Errorf("OK")
+
+func mpegVideoObjectType(config []byte) uint8 {
+	if len(config) >= 12 && bytes.HasPrefix(config, []byte{0, 0, 1, 0xB3}) {
+		for i := 4; i+4 < len(config); i++ {
+			if bytes.HasPrefix(config[i:], []byte{0, 0, 1, 0xB5}) && config[i+4]>>4 == 1 {
+				return ObjectTypeIndicationVisualISO1318part2Main
+			}
+		}
+		return ObjectTypeIndicationVisualISO11172part2
+	}
+
+	// Keep the legacy MPEG-2 object type if Config does not contain a complete base sequence header.
+	return ObjectTypeIndicationVisualISO1318part2Main
+}
 
 type opusChannelMapping struct {
 	streamCount  uint8
@@ -462,7 +477,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 				}
 				r.state = waitingAdditional
 
-			case ObjectTypeIndicationVisualISO1318part2Main:
+			case ObjectTypeIndicationVisualISO11172part2, ObjectTypeIndicationVisualISO1318part2Main:
 				spec := esdsFindDecoderSpecificInfo(esds.Descriptors)
 				if len(spec) == 0 {
 					return nil, fmt.Errorf("unable to find decoder specific info")
@@ -993,7 +1008,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 					Tag:  amp4.DecoderConfigDescrTag,
 					Size: 18 + uint32(len(codec.Config)),
 					DecoderConfigDescriptor: &amp4.DecoderConfigDescriptor{
-						ObjectTypeIndication: ObjectTypeIndicationVisualISO1318part2Main,
+						ObjectTypeIndication: mpegVideoObjectType(codec.Config),
 						StreamType:           StreamTypeVisualStream,
 						Reserved:             true,
 						MaxBitrate:           maxBitrate,

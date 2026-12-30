@@ -1,6 +1,6 @@
 package codecs
 
-// MPEG1Video is a MPEG-1 Video codec.
+// MPEG1Video is a MPEG-1/2 Video codec.
 type MPEG1Video struct {
 	Config []byte
 }
