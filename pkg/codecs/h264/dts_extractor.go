@@ -354,7 +354,10 @@ outer:
 }
 
 // Extract extracts the DTS of an access unit.
-// AU is assumed to contain byte slices each with at least 1 byte.
+// * The first AU must be a random access frame.
+// * Each AU must strictly follow its predecessor, except in case of a random access frame,
+// which resets the internal extractor state.
+// * AU is assumed to contain byte slices each with at least 1 byte.
 func (d *DTSExtractor) Extract(au [][]byte, pts int64) (int64, error) {
 	dts, skipChecks, err := d.extractInner(au, pts)
 	if err != nil {
