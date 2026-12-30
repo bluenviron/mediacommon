@@ -96,20 +96,60 @@ var audioDescriptorCases = []struct {
 		2,
 	},
 	{
-		"0x82 - 1ch mapping_family 1",
+		"0x82 - 2ch",
 		[]byte{0x82},
 		&substructs.OpusAudioDescriptor{
 			ChannelConfigCode: 0x82,
 		},
-		1,
+		2,
 	},
 	{
-		"0x88 - 7ch mapping_family 1",
+		"0x83 - 3ch",
+		[]byte{0x83},
+		&substructs.OpusAudioDescriptor{
+			ChannelConfigCode: 0x83,
+		},
+		3,
+	},
+	{
+		"0x84 - 4ch",
+		[]byte{0x84},
+		&substructs.OpusAudioDescriptor{
+			ChannelConfigCode: 0x84,
+		},
+		4,
+	},
+	{
+		"0x85 - 5ch",
+		[]byte{0x85},
+		&substructs.OpusAudioDescriptor{
+			ChannelConfigCode: 0x85,
+		},
+		5,
+	},
+	{
+		"0x86 - 6ch",
+		[]byte{0x86},
+		&substructs.OpusAudioDescriptor{
+			ChannelConfigCode: 0x86,
+		},
+		6,
+	},
+	{
+		"0x87 - 7ch",
+		[]byte{0x87},
+		&substructs.OpusAudioDescriptor{
+			ChannelConfigCode: 0x87,
+		},
+		7,
+	},
+	{
+		"0x88 - 8ch",
 		[]byte{0x88},
 		&substructs.OpusAudioDescriptor{
 			ChannelConfigCode: 0x88,
 		},
-		7,
+		8,
 	},
 	//  explicit configuration (channel_config_code == 0x81)
 	{
