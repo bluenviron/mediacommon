@@ -45,6 +45,12 @@ func TestBitstreamUnmarshal(t *testing.T) {
 	}
 }
 
+func TestBitstreamUnmarshalTruncatedOBU(t *testing.T) {
+	var dec av1.Bitstream
+	err := dec.Unmarshal([]byte{0x0a, 0x02, 0x00})
+	require.EqualError(t, err, "not enough bytes")
+}
+
 func TestBitstreamMarshal(t *testing.T) {
 	for _, ca := range casesBitstream {
 		t.Run(ca.name, func(t *testing.T) {
