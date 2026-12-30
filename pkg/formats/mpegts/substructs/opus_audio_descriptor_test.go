@@ -186,7 +186,8 @@ var audioDescriptorCases = []struct {
 			MappingFamily:        1,
 			StreamCount:          1,
 			CoupledStreamCount:   0,
-			ChannelMapping:       []byte{0},
+			ChannelMapping:       []byte{0}, //nolint:staticcheck
+			ChannelMapping2:      []uint16{0},
 		},
 		1,
 	},
@@ -198,7 +199,8 @@ var audioDescriptorCases = []struct {
 			ExplicitChannelCount: 1,
 			MappingFamily:        255,
 			StreamCount:          1,
-			ChannelMapping:       []byte{1},
+			ChannelMapping:       []byte{1}, //nolint:staticcheck
+			ChannelMapping2:      []uint16{1},
 		},
 		1,
 	},
@@ -217,7 +219,8 @@ var audioDescriptorCases = []struct {
 			MappingFamily:        1,
 			StreamCount:          4,
 			CoupledStreamCount:   2,
-			ChannelMapping:       []byte{0, 4, 1, 2, 3, 5},
+			ChannelMapping:       []byte{0, 4, 1, 2, 3, 5}, //nolint:staticcheck
+			ChannelMapping2:      []uint16{0, 4, 1, 2, 3, 5},
 		},
 		6,
 	},
@@ -230,7 +233,8 @@ var audioDescriptorCases = []struct {
 			MappingFamily:        1,
 			StreamCount:          5,
 			CoupledStreamCount:   3,
-			ChannelMapping:       []byte{0, 6, 1, 2, 3, 4, 5, 7},
+			ChannelMapping:       []byte{0, 6, 1, 2, 3, 4, 5, 7}, //nolint:staticcheck
+			ChannelMapping2:      []uint16{0, 6, 1, 2, 3, 4, 5, 7},
 		},
 		8,
 	},
@@ -242,7 +246,8 @@ var audioDescriptorCases = []struct {
 			ExplicitChannelCount: 9,
 			MappingFamily:        255,
 			StreamCount:          1,
-			ChannelMapping:       make([]byte, 9),
+			ChannelMapping:       make([]byte, 9), //nolint:staticcheck
+			ChannelMapping2:      make([]uint16, 9),
 		},
 		9,
 	},
@@ -255,7 +260,8 @@ var audioDescriptorCases = []struct {
 			ExplicitChannelCount: 2,
 			MappingFamily:        255,
 			StreamCount:          2,
-			ChannelMapping:       []byte{0, 3},
+			ChannelMapping:       []byte{0, 3}, //nolint:staticcheck
+			ChannelMapping2:      []uint16{0, 3},
 		},
 		2,
 	},
@@ -273,9 +279,26 @@ var audioDescriptorCases = []struct {
 			MappingFamily:        255,
 			StreamCount:          3,
 			CoupledStreamCount:   0,
-			ChannelMapping:       []byte{0, 1, 2},
+			ChannelMapping:       []byte{0, 1, 2}, //nolint:staticcheck
+			ChannelMapping2:      []uint16{0, 1, 2},
 		},
 		3,
+	},
+	{
+		// 129 fully coupled streams give 258 coded channels. The first two
+		// nine-bit entries are channel 256 and silence (511); the rest are zero.
+		"explicit nine-bit channel mapping",
+		append([]byte{0x81, 0x81, 0xFF, 0x80, 0x81, 0x80, 0x7F, 0xC0}, make([]byte, 143)...),
+		&substructs.OpusAudioDescriptor{
+			ChannelConfigCode:    0x81,
+			ExplicitChannelCount: 129,
+			MappingFamily:        255,
+			StreamCount:          129,
+			CoupledStreamCount:   129,
+			ChannelMapping2:      append([]uint16{256, 511}, make([]uint16, 127)...),
+			ChannelMapping:       append([]byte{0x00, 0xFF}, make([]byte, 127)...), //nolint:staticcheck
+		},
+		129,
 	},
 }
 
@@ -301,6 +324,29 @@ func TestOpusAudioDescriptorMarshal(t *testing.T) {
 	}
 }
 
+func TestOpusAudioDescriptorMarshalChannelMappingFallback(t *testing.T) {
+	desc := substructs.OpusAudioDescriptor{
+		ChannelConfigCode:    0x81,
+		ExplicitChannelCount: 1,
+		MappingFamily:        255,
+		StreamCount:          1,
+		ChannelMapping:       []byte{0}, //nolint:staticcheck
+	}
+
+	enc, err := desc.Marshal()
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x81, 0x01, 0xFF, 0x00}, enc)
+
+	desc.ChannelMapping2 = []uint16{1}
+	enc, err = desc.Marshal()
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x81, 0x01, 0xFF, 0x40}, enc)
+
+	desc.ChannelMapping2 = []uint16{}
+	_, err = desc.Marshal()
+	require.EqualError(t, err, "invalid Opus channel mapping length: 0, expected 1")
+}
+
 func TestOpusAudioDescriptorMarshalErrors(t *testing.T) {
 	for _, ca := range []struct {
 		name string
@@ -314,7 +360,7 @@ func TestOpusAudioDescriptorMarshalErrors(t *testing.T) {
 				ExplicitChannelCount: 9,
 				MappingFamily:        1,
 				StreamCount:          1,
-				ChannelMapping:       make([]byte, 9),
+				ChannelMapping2:      make([]uint16, 9),
 			},
 			"invalid Opus channel count for mapping family 1: 9",
 		},
@@ -325,7 +371,7 @@ func TestOpusAudioDescriptorMarshalErrors(t *testing.T) {
 				ExplicitChannelCount: 2,
 				MappingFamily:        1,
 				StreamCount:          2,
-				ChannelMapping:       []byte{0},
+				ChannelMapping2:      []uint16{0},
 			},
 			"invalid Opus channel mapping length: 1, expected 2",
 		},
@@ -336,7 +382,7 @@ func TestOpusAudioDescriptorMarshalErrors(t *testing.T) {
 				ExplicitChannelCount: 1,
 				MappingFamily:        2,
 				StreamCount:          1,
-				ChannelMapping:       []byte{0},
+				ChannelMapping2:      []uint16{0},
 			},
 			"reserved Opus mapping family: 2",
 		},
@@ -347,7 +393,7 @@ func TestOpusAudioDescriptorMarshalErrors(t *testing.T) {
 				ExplicitChannelCount: 1,
 				MappingFamily:        254,
 				StreamCount:          1,
-				ChannelMapping:       []byte{0},
+				ChannelMapping2:      []uint16{0},
 			},
 			"reserved Opus mapping family: 254",
 		},
@@ -385,13 +431,6 @@ func TestOpusAudioDescriptorUnmarshalErrors(t *testing.T) {
 			"mapping index is neither a coded channel nor silence",
 			[]byte{0x81, 0x02, 0xFF, 0x84},
 			"invalid channel_mapping entry: 2",
-		},
-		{
-			// 128 coupled streams require nine bits per mapping entry. The first entry
-			// is 511 (silence), which is not representable in ChannelMapping.
-			"mapping entry does not fit in a byte",
-			append([]byte{0x81, 0x80, 0xFF, 0xFF, 0x01, 0xFF}, make([]byte, 143)...),
-			"unsupported channel_mapping entry: 511 does not fit in a byte",
 		},
 		{
 			"reserved mapping family 2",
