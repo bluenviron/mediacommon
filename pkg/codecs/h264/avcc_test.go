@@ -72,6 +72,12 @@ func TestAVCCUnmarshalEmpty(t *testing.T) {
 	}, dec)
 }
 
+func TestAVCCUnmarshalTruncatedNALU(t *testing.T) {
+	var dec h264.AVCC
+	err := dec.Unmarshal([]byte{0x00, 0x00, 0x00, 0x02, 0xaa})
+	require.EqualError(t, err, "invalid length")
+}
+
 func TestAVCCUnmarshalExceedsMaxNALUs(t *testing.T) {
 	buf := make([]byte, 0, 5*51)
 	for range 51 {

@@ -20,8 +20,6 @@ func bigEndianPutUint24(buf []byte, v uint32) {
 
 // StreamInfo is a STREAMINFO metadata block.
 // Specification: RFC9639, section 8.2
-// Contrarily to what the spec says, we do not allow SampleRate to be zero
-// since we're dealing with audio only.
 type StreamInfo struct {
 	MinBlockSize uint16
 
@@ -31,13 +29,15 @@ type StreamInfo struct {
 
 	MaxFrameSize uint32
 
-	// this is guaranteed to be non-zero after unmarshaling.
+	// Contrarily to what the spec says, we do not allow SampleRate to be zero
+	// since we're dealing with audio only.
+	// >= 1 and <= 1048575.
 	SampleRate uint32
 
-	// actual count (1-8)
+	// >= 1 and <= 8.
 	ChannelCount uint8
 
-	// actual bit depth (4-32)
+	// >= 4 and <= 32.
 	BitDepth uint8
 
 	TotalSamples uint64
@@ -63,7 +63,12 @@ func (s *StreamInfo) Unmarshal(buf []byte) error {
 	s.MaxFrameSize = bigEndianUint24(buf[7:])
 	s.SampleRate = sampleRate
 	s.ChannelCount = (buf[12]>>1)&0x7 + 1
+
 	s.BitDepth = uint8((binary.BigEndian.Uint16(buf[12:])>>4)&0x1F) + 1
+	if s.BitDepth < 4 {
+		return fmt.Errorf("invalid bit depth")
+	}
+
 	s.TotalSamples = uint64(buf[13]&0xF)<<32 | uint64(binary.BigEndian.Uint32(buf[14:]))
 	copy(s.MD5[:], buf[18:34])
 
@@ -75,6 +80,18 @@ func (s StreamInfo) marshalSize() int {
 }
 
 func (s StreamInfo) marshalTo(buf []byte) (int, error) {
+	if s.SampleRate < 1 || s.SampleRate >= 1<<20 {
+		return 0, fmt.Errorf("invalid SampleRate: %d", s.SampleRate)
+	}
+
+	if s.ChannelCount < 1 || s.ChannelCount > 8 {
+		return 0, fmt.Errorf("invalid ChannelCount: %d", s.ChannelCount)
+	}
+
+	if s.BitDepth < 4 || s.BitDepth > 32 {
+		return 0, fmt.Errorf("invalid BitDepth: %d", s.BitDepth)
+	}
+
 	binary.BigEndian.PutUint16(buf, s.MinBlockSize)
 	binary.BigEndian.PutUint16(buf[2:], s.MaxBlockSize)
 	bigEndianPutUint24(buf[4:], s.MinFrameSize)

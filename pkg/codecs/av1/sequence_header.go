@@ -65,6 +65,7 @@ type SequenceHeader_ColorConfig struct { //nolint:revive
 	SubsamplingX                bool
 	SubsamplingY                bool
 	ChromaSamplePosition        SequenceHeader_ChromaSamplePosition
+	SeparateUVDeltaQ            bool
 }
 
 func (c *SequenceHeader_ColorConfig) unmarshal(seqProfile uint8, buf []byte, pos *int) error {
@@ -132,6 +133,9 @@ func (c *SequenceHeader_ColorConfig) unmarshal(seqProfile uint8, buf []byte, pos
 		c.SubsamplingX = true
 		c.SubsamplingY = true
 		c.ChromaSamplePosition = SequenceHeader_ChromaSamplePosition_CSP_UNKNOWN
+		c.SeparateUVDeltaQ = false
+		return nil
+
 	case c.ColorPrimaries == SequenceHeader_ColorPrimaries_CP_BT_709 &&
 		c.TransferCharacteristics == SequenceHeader_TransferCharacteristics_TC_SRGB &&
 		c.MatrixCoefficients == SequenceHeader_MatrixCoefficients_MC_IDENTITY:
@@ -184,7 +188,8 @@ func (c *SequenceHeader_ColorConfig) unmarshal(seqProfile uint8, buf []byte, pos
 		}
 	}
 
-	return nil
+	c.SeparateUVDeltaQ, err = bits.ReadFlag(buf, pos)
+	return err
 }
 
 // SequenceHeader_TimingInfo is the timing_info() struct in the AV1 specification.

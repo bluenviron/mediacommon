@@ -60,6 +60,60 @@ func boundedExpand(h *amp4.ReadHandle) ([]any, error) {
 	return h.Expand()
 }
 
+func safeReadSampleTablePayload(
+	h *amp4.ReadHandle,
+	r io.ReadSeeker,
+	entrySize uint64,
+	minEntries int,
+	maxEntries int,
+) (amp4.IBox, error) {
+	// Check the table size and entry count before ReadPayload allocates the entries.
+	var buf [12]byte
+	prefix := buf[:8] // version and flags, then entry count
+	isStsz := h.BoxInfo.Type == amp4.BoxTypeStsz()
+	if isStsz {
+		prefix = buf[:] // stsz also has a sample_size field before the count
+	}
+
+	if h.BoxInfo.Size < h.BoxInfo.HeaderSize+uint64(len(prefix)) {
+		return nil, fmt.Errorf("invalid %v", h.BoxInfo.Type)
+	}
+
+	if _, err := h.BoxInfo.SeekToPayload(r); err != nil {
+		return nil, err
+	}
+
+	if _, err := io.ReadFull(r, prefix); err != nil {
+		return nil, err
+	}
+
+	count := uint64(binary.BigEndian.Uint32(prefix[len(prefix)-4:]))
+	if count < uint64(minEntries) || count > uint64(maxEntries) {
+		return nil, fmt.Errorf("invalid %v", h.BoxInfo.Type)
+	}
+
+	if isStsz && binary.BigEndian.Uint32(prefix[4:8]) != 0 {
+		entrySize = 0 // constant-size samples have no per-sample entries
+	}
+
+	payloadSize := uint64(len(prefix)) + count*entrySize
+	if h.BoxInfo.Size != h.BoxInfo.HeaderSize+payloadSize {
+		return nil, fmt.Errorf("invalid %v", h.BoxInfo.Type)
+	}
+
+	box, n, err := h.ReadPayload()
+	if err != nil {
+		return nil, err
+	}
+
+	// ReadPayload re-reads the prefix, so check that it decoded the full table.
+	if n != payloadSize {
+		return nil, fmt.Errorf("invalid %v", h.BoxInfo.Type)
+	}
+
+	return box, nil
+}
+
 // Presentation is timed sequence of video/audio samples.
 type Presentation struct {
 	Tracks []*Track
@@ -86,10 +140,11 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 
 	type chunk struct {
 		sampleCount int
-		offset      uint32
+		offset      uint64
 	}
 
 	var state readState
+	var stscReceived bool
 	var stszReceived bool
 	var stcoReceived bool
 	var trackDuration uint64
@@ -161,6 +216,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			curSampleSizes = nil
 			p.Tracks = append(p.Tracks, curTrack)
 			state = waitingTkhd
+			stscReceived = false
 			stszReceived = false
 			stcoReceived = false
 			return boundedExpand(h)
@@ -244,7 +300,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err2 := h.ReadPayload()
+			box, err2 := safeReadSampleTablePayload(h, r, 8, 0, maxSamples)
 			if err2 != nil {
 				return nil, err2
 			}
@@ -288,7 +344,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err2 := h.ReadPayload()
+			box, err2 := safeReadSampleTablePayload(h, r, 4, 0, len(curTrack.Samples))
 			if err2 != nil {
 				return nil, err2
 			}
@@ -310,7 +366,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err2 := h.ReadPayload()
+			box, err2 := safeReadSampleTablePayload(h, r, 8, 0, len(curTrack.Samples))
 			if err2 != nil {
 				return nil, err2
 			}
@@ -330,11 +386,11 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 
 		case "stsc":
-			if state != waitingSampleProps {
+			if state != waitingSampleProps || stscReceived {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err2 := h.ReadPayload()
+			box, err2 := safeReadSampleTablePayload(h, r, 12, 0, len(curTrack.Samples))
 			if err2 != nil {
 				return nil, err2
 			}
@@ -377,12 +433,16 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				}
 			}
 
+			stscReceived = true
+
 		case "stsz":
 			if state != waitingSampleProps || stszReceived {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err2 := h.ReadPayload()
+			sampleCount := len(curTrack.Samples)
+
+			box, err2 := safeReadSampleTablePayload(h, r, 4, sampleCount, sampleCount)
 			if err2 != nil {
 				return nil, err2
 			}
@@ -403,29 +463,38 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 
 			stszReceived = true
 
-		case "stco":
+		case "stco", "co64":
 			if state != waitingSampleProps || !stszReceived || stcoReceived {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, _, err2 := h.ReadPayload()
+			entrySize := uint64(4)
+			if h.BoxInfo.Type == amp4.BoxTypeCo64() {
+				entrySize = 8
+			}
+			chunkCount := len(curChunks)
+
+			box, err2 := safeReadSampleTablePayload(h, r, entrySize, chunkCount, chunkCount)
 			if err2 != nil {
 				return nil, err2
 			}
-			stco := box.(*amp4.Stco)
 
-			if len(stco.ChunkOffset) != len(curChunks) {
-				return nil, fmt.Errorf("invalid stco")
-			}
+			switch b := box.(type) {
+			case *amp4.Stco:
+				for i, chunk := range curChunks {
+					chunk.offset = uint64(b.ChunkOffset[i])
+				}
 
-			for i, chunk := range curChunks {
-				chunk.offset = stco.ChunkOffset[i]
+			case *amp4.Co64:
+				for i, chunk := range curChunks {
+					chunk.offset = b.ChunkOffset[i]
+				}
 			}
 
 			i := 0
 
 			for _, chunk := range curChunks {
-				off := uint64(chunk.offset)
+				off := chunk.offset
 
 				for range chunk.sampleCount {
 					sampleSize := curSampleSizes[i]

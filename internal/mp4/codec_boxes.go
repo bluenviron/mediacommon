@@ -1,12 +1,16 @@
 package mp4
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
+	"math"
 
 	amp4 "github.com/abema/go-mp4"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/ac3"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/av1"
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/eac3"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/flac"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
@@ -16,6 +20,38 @@ import (
 
 // ErrReadEnded is returned when reading codec boxes has ended.
 var ErrReadEnded = fmt.Errorf("OK")
+
+func mpegVideoObjectType(config []byte) uint8 {
+	if len(config) >= 12 && bytes.HasPrefix(config, []byte{0, 0, 1, 0xB3}) {
+		for i := 4; i+4 < len(config); i++ {
+			if bytes.HasPrefix(config[i:], []byte{0, 0, 1, 0xB5}) && config[i+4]>>4 == 1 {
+				return ObjectTypeIndicationVisualISO1318part2Main
+			}
+		}
+		return ObjectTypeIndicationVisualISO11172part2
+	}
+
+	// Keep the legacy MPEG-2 object type if Config does not contain a complete base sequence header.
+	return ObjectTypeIndicationVisualISO1318part2Main
+}
+
+type opusChannelMapping struct {
+	streamCount  uint8
+	coupledCount uint8
+	mapping      []uint8
+}
+
+// channel mappings of family 1, by channel count.
+// Mono and stereo use family 0, which has no mapping.
+// Specification: RFC7845, section 5.1.1.2
+var opusChannelMappings = map[int]opusChannelMapping{
+	3: {2, 1, []uint8{0, 2, 1}},
+	4: {2, 2, []uint8{0, 1, 2, 3}},
+	5: {3, 2, []uint8{0, 4, 1, 2, 3}},
+	6: {4, 2, []uint8{0, 4, 1, 2, 3, 5}},
+	7: {4, 3, []uint8{0, 4, 1, 2, 3, 5, 6}},
+	8: {5, 3, []uint8{0, 6, 1, 2, 3, 4, 5, 7}},
+}
 
 func boolToUint8(v bool) uint8 {
 	if v {
@@ -33,14 +69,7 @@ func av1FindSequenceHeader(buf []byte) ([]byte, error) {
 
 	for _, obu := range tu {
 		typ := av1.OBUType((obu[0] >> 3) & 0b1111)
-
 		if typ == av1.OBUTypeSequenceHeader {
-			var parsed av1.SequenceHeader
-			err = parsed.Unmarshal(obu)
-			if err != nil {
-				return nil, err
-			}
-
 			return obu, nil
 		}
 	}
@@ -222,6 +251,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			SPS: sps,
 			PPS: pps,
 		}
+
 		r.state = waitingAdditional
 
 	case "vp09":
@@ -255,6 +285,24 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 		vpcc := box.(*amp4.VpcC)
 
+		if vpcc.Profile > 3 {
+			return nil, fmt.Errorf("invalid VP9 profile: %d", vpcc.Profile)
+		}
+
+		if vpcc.Level != 10 {
+			return nil, fmt.Errorf("invalid VP9 level: %d", vpcc.Level)
+		}
+
+		switch vpcc.BitDepth {
+		case 8, 10, 12:
+		default:
+			return nil, fmt.Errorf("invalid VP9 bit depth: %d", vpcc.BitDepth)
+		}
+
+		if vpcc.ChromaSubsampling > 3 {
+			return nil, fmt.Errorf("invalid VP9 chroma subsampling: %d", vpcc.ChromaSubsampling)
+		}
+
 		r.Codec = &codecs.VP9{
 			Width:             r.width,
 			Height:            r.height,
@@ -263,6 +311,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			ChromaSubsampling: vpcc.ChromaSubsampling,
 			ColorRange:        vpcc.VideoFullRangeFlag != 0,
 		}
+
 		r.state = waitingAdditional
 
 	case "hvc1", "hev1":
@@ -294,6 +343,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			SPS: sps,
 			PPS: pps,
 		}
+
 		r.state = waitingAdditional
 
 	case "mp4a":
@@ -306,6 +356,14 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			return nil, err
 		}
 		mp4a := box.(*amp4.AudioSampleEntry)
+
+		if mp4a.SampleRate%65536 != 0 {
+			return nil, fmt.Errorf("invalid SampleRate: %g", float64(mp4a.SampleRate)/65536)
+		}
+
+		if mp4a.ChannelCount == 0 {
+			return nil, fmt.Errorf("invalid ChannelCount: %d", mp4a.ChannelCount)
+		}
 
 		r.sampleRate = int(mp4a.SampleRate / 65536)
 		r.channelCount = int(mp4a.ChannelCount)
@@ -337,14 +395,31 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			return nil, err
 		}
 
+		var parsed av1.SequenceHeader
+		err = parsed.Unmarshal(sequenceHeader)
+		if err != nil {
+			return nil, err
+		}
+
 		r.Codec = &codecs.AV1{
 			SequenceHeader: sequenceHeader,
 		}
+
 		r.state = waitingAdditional
 
 	case "Opus":
 		if r.state != initial {
 			return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
+		}
+
+		box, _, err := h.ReadPayload()
+		if err != nil {
+			return nil, err
+		}
+		opus := box.(*amp4.AudioSampleEntry)
+
+		if opus.SampleRate%65536 != 0 {
+			return nil, fmt.Errorf("invalid Opus sample rate: %g", float64(opus.SampleRate)/65536)
 		}
 
 		r.state = waitingDOps
@@ -361,14 +436,29 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 		dops := box.(*amp4.DOps)
 
+		if dops.OutputChannelCount < 1 || dops.OutputChannelCount > 8 {
+			return nil, fmt.Errorf("invalid Opus output channel count: %d", dops.OutputChannelCount)
+		}
+
 		r.Codec = &codecs.Opus{
 			ChannelCount: int(dops.OutputChannelCount),
 		}
+
 		r.state = waitingAdditional
 
 	case "fLaC":
 		if r.state != initial {
 			return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
+		}
+
+		box, _, err := h.ReadPayload()
+		if err != nil {
+			return nil, err
+		}
+		entry := box.(*amp4.AudioSampleEntry)
+
+		if entry.SampleRate%65536 != 0 {
+			return nil, fmt.Errorf("invalid FLAC sample rate: %g", float64(entry.SampleRate)/65536)
 		}
 
 		r.state = waitingDfLa
@@ -385,12 +475,17 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 		dfla := box.(*amp4.DfLa)
 
-		if len(dfla.Blocks) < 4 {
+		const streamInfoSize = 34
+		if len(dfla.Blocks) < 4+streamInfoSize {
 			return nil, fmt.Errorf("FLAC dfLa box is too short")
 		}
 
+		if binary.BigEndian.Uint32(dfla.Blocks)&0x7fffffff != streamInfoSize {
+			return nil, fmt.Errorf("FLAC dfLa box must start with a %d-byte STREAMINFO block", streamInfoSize)
+		}
+
 		var streamInfo flac.StreamInfo
-		err = streamInfo.Unmarshal(dfla.Blocks[4:])
+		err = streamInfo.Unmarshal(dfla.Blocks[4 : 4+streamInfoSize])
 		if err != nil {
 			return nil, err
 		}
@@ -398,6 +493,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		r.Codec = &codecs.FLAC{
 			StreamInfo: &streamInfo,
 		}
+
 		r.state = waitingAdditional
 
 	case "mp4v":
@@ -440,9 +536,10 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 				r.Codec = &codecs.MPEG4Video{
 					Config: spec,
 				}
+
 				r.state = waitingAdditional
 
-			case ObjectTypeIndicationVisualISO1318part2Main:
+			case ObjectTypeIndicationVisualISO11172part2, ObjectTypeIndicationVisualISO1318part2Main:
 				spec := esdsFindDecoderSpecificInfo(esds.Descriptors)
 				if len(spec) == 0 {
 					return nil, fmt.Errorf("unable to find decoder specific info")
@@ -451,6 +548,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 				r.Codec = &codecs.MPEG1Video{
 					Config: spec,
 				}
+
 				r.state = waitingAdditional
 
 			case ObjectTypeIndicationVisualISO10918part1:
@@ -462,6 +560,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 					Width:  r.width,
 					Height: r.height,
 				}
+
 				r.state = waitingAdditional
 
 			default:
@@ -482,9 +581,14 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 					return nil, fmt.Errorf("invalid MPEG-4 Audio configuration: %w", err)
 				}
 
+				if c.ChannelConfig == 0 {
+					return nil, fmt.Errorf("AAC channel configuration 0 is not supported (yet)")
+				}
+
 				r.Codec = &codecs.MPEG4Audio{
 					Config: c,
 				}
+
 				r.state = waitingAdditional
 
 			case ObjectTypeIndicationAudioISO11172part3:
@@ -496,6 +600,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 					SampleRate:   r.sampleRate,
 					ChannelCount: r.channelCount,
 				}
+
 				r.state = waitingAdditional
 
 			default:
@@ -511,19 +616,6 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 		}
 
-		box, _, err := h.ReadPayload()
-		if err != nil {
-			return nil, err
-		}
-		ac3 := box.(*amp4.AudioSampleEntry)
-
-		r.sampleRate = int(ac3.SampleRate / 65536)
-		if r.sampleRate == 0 {
-			return nil, fmt.Errorf("invalid AC-3 sample rate: 0")
-		}
-
-		r.channelCount = int(ac3.ChannelCount)
-
 		r.state = waitingDac3
 		return boundedExpand(h)
 
@@ -538,35 +630,37 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 		dac3 := box.(*amp4.Dac3)
 
+		if dac3.Fscod > 2 {
+			return nil, fmt.Errorf("invalid AC-3 fscod: %d", dac3.Fscod)
+		}
+
+		if dac3.Bsid > 8 {
+			return nil, fmt.Errorf("invalid AC-3 bit stream identification: %d", dac3.Bsid)
+		}
+
+		if dac3.BitRateCode > 18 {
+			return nil, fmt.Errorf("invalid AC-3 bit rate code: %d", dac3.BitRateCode)
+		}
+
+		lfeOn := dac3.LfeOn != 0
+
 		r.Codec = &codecs.AC3{
-			SampleRate:   r.sampleRate,
-			ChannelCount: r.channelCount,
-			Fscod:        dac3.Fscod, //nolint:staticcheck
+			Fscod:        dac3.Fscod,
 			Bsid:         dac3.Bsid,
 			Bsmod:        dac3.Bsmod,
 			Acmod:        dac3.Acmod,
-			LfeOn:        dac3.LfeOn != 0,
+			LfeOn:        lfeOn,
 			BitRateCode:  dac3.BitRateCode,
+			SampleRate:   ac3.SampleRate(dac3.Fscod),          //nolint:staticcheck
+			ChannelCount: ac3.ChannelCount(dac3.Acmod, lfeOn), //nolint:staticcheck
 		}
+
 		r.state = waitingAdditional
 
 	case "ec-3":
 		if r.state != initial {
 			return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 		}
-
-		box, _, err := h.ReadPayload()
-		if err != nil {
-			return nil, err
-		}
-		eac3 := box.(*amp4.AudioSampleEntry)
-
-		r.sampleRate = int(eac3.SampleRate / 65536)
-		if r.sampleRate == 0 {
-			return nil, fmt.Errorf("invalid E-AC-3 sample rate: 0")
-		}
-
-		r.channelCount = int(eac3.ChannelCount)
 
 		r.state = waitingDec3
 		return boundedExpand(h)
@@ -586,17 +680,38 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			return nil, fmt.Errorf("multi-substream E-AC-3 content is not supported")
 		}
 
-		r.Codec = &codecs.EAC3{
-			SampleRate:   r.sampleRate,
-			ChannelCount: r.channelCount,
-			DataRate:     dec3.DataRate,
-			Asvc:         dec3.IndSubs[0].Asvc != 0,
-			Bsmod:        dec3.IndSubs[0].Bsmod,
-			Acmod:        dec3.IndSubs[0].Acmod,
-			LfeOn:        dec3.IndSubs[0].LfeOn != 0,
-			NumDepSub:    dec3.IndSubs[0].NumDepSub,
-			ChanLoc:      dec3.IndSubs[0].ChanLoc,
+		sub := dec3.IndSubs[0]
+		if sub.Fscod > 2 {
+			return nil, fmt.Errorf("invalid E-AC-3 fscod: %d", sub.Fscod)
 		}
+
+		if sub.Bsid != 16 {
+			return nil, fmt.Errorf("unsupported bsid: %d", sub.Bsid)
+		}
+
+		if sub.NumDepSub > 8 {
+			return nil, fmt.Errorf("invalid E-AC-3 dependent substream count: %d", sub.NumDepSub)
+		}
+
+		lfeOn := sub.LfeOn != 0
+		channelCount, err := eac3.ChannelCount(sub.Acmod, lfeOn, sub.ChanLoc)
+		if err != nil {
+			return nil, err
+		}
+
+		r.Codec = &codecs.EAC3{
+			Fscod:        sub.Fscod,
+			DataRate:     dec3.DataRate,
+			Asvc:         sub.Asvc != 0,
+			Bsmod:        sub.Bsmod,
+			Acmod:        sub.Acmod,
+			LfeOn:        lfeOn,
+			NumDepSub:    sub.NumDepSub,
+			ChanLoc:      sub.ChanLoc,
+			SampleRate:   eac3.SampleRate(sub.Fscod, 0), //nolint:staticcheck
+			ChannelCount: channelCount,                  //nolint:staticcheck
+		}
+
 		r.state = waitingAdditional
 
 	case "ipcm":
@@ -610,11 +725,15 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 		ipcm := box.(*amp4.AudioSampleEntry)
 
-		r.sampleRate = int(ipcm.SampleRate / 65536)
-		if r.sampleRate == 0 {
-			return nil, fmt.Errorf("invalid LPCM sample rate: 0")
+		if ipcm.SampleRate%65536 != 0 || ipcm.SampleRate == 0 {
+			return nil, fmt.Errorf("invalid LPCM sample rate: %g", float64(ipcm.SampleRate)/65536)
 		}
 
+		if ipcm.ChannelCount == 0 {
+			return nil, fmt.Errorf("invalid LPCM channel count: 0")
+		}
+
+		r.sampleRate = int(ipcm.SampleRate / 65536)
 		r.channelCount = int(ipcm.ChannelCount)
 
 		r.state = waitingPcmC
@@ -631,12 +750,19 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 		pcmc := box.(*amp4.PcmC)
 
+		switch pcmc.PCMSampleSize {
+		case 8, 16, 24, 32:
+		default:
+			return nil, fmt.Errorf("unsupported LPCM bit depth: %d", pcmc.PCMSampleSize)
+		}
+
 		r.Codec = &codecs.LPCM{
 			LittleEndian: (pcmc.FormatFlags & 0x01) != 0,
 			BitDepth:     int(pcmc.PCMSampleSize),
 			SampleRate:   r.sampleRate,
 			ChannelCount: r.channelCount,
 		}
+
 		r.state = waitingAdditional
 	}
 
@@ -664,7 +790,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		|    |esds|
 		|ac-3| (AC-3)
 		|    |dac3|
-		|ec-3| (E-AC-3 / Dolby Digital Plus)
+		|ec-3| (E-AC-3)
 		|    |dec3|
 		|ipcm| (LPCM)
 		|    |pcmC|
@@ -716,6 +842,20 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.VP9:
+		if codec.Profile > 3 {
+			return fmt.Errorf("invalid VP9 profile: %d", codec.Profile)
+		}
+
+		switch codec.BitDepth {
+		case 8, 10, 12:
+		default:
+			return fmt.Errorf("invalid VP9 bit depth: %d", codec.BitDepth)
+		}
+
+		if codec.ChromaSubsampling > 3 {
+			return fmt.Errorf("invalid VP9 chroma subsampling: %d", codec.ChromaSubsampling)
+		}
+
 		_, err := w.WriteBoxStart(&amp4.VisualSampleEntry{ // <vp09>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
@@ -973,7 +1113,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 					Tag:  amp4.DecoderConfigDescrTag,
 					Size: 18 + uint32(len(codec.Config)),
 					DecoderConfigDescriptor: &amp4.DecoderConfigDescriptor{
-						ObjectTypeIndication: ObjectTypeIndicationVisualISO1318part2Main,
+						ObjectTypeIndication: mpegVideoObjectType(codec.Config),
 						StreamType:           StreamTypeVisualStream,
 						Reserved:             true,
 						MaxBitrate:           maxBitrate,
@@ -1048,6 +1188,23 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.Opus:
+		if codec.ChannelCount < 1 || codec.ChannelCount > 8 {
+			return fmt.Errorf("invalid Opus output channel count: %d", codec.ChannelCount)
+		}
+
+		dops := &amp4.DOps{ // <dOps/>
+			OutputChannelCount: uint8(codec.ChannelCount),
+			PreSkip:            312,
+			InputSampleRate:    48000,
+		}
+
+		if m, ok := opusChannelMappings[codec.ChannelCount]; ok {
+			dops.ChannelMappingFamily = 1
+			dops.StreamCount = m.streamCount
+			dops.CoupledCount = m.coupledCount
+			dops.ChannelMapping = m.mapping
+		}
+
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <Opus>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
@@ -1055,7 +1212,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 				},
 				DataReferenceIndex: 1,
 			},
-			ChannelCount: uint16(codec.ChannelCount),
+			ChannelCount: uint16(dops.OutputChannelCount),
 			SampleSize:   16,
 			SampleRate:   48000 * 65536,
 		})
@@ -1063,20 +1220,20 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 			return err
 		}
 
-		_, err = w.WriteBox(&amp4.DOps{ // <dOps/>
-			OutputChannelCount: uint8(codec.ChannelCount),
-			PreSkip:            312,
-			InputSampleRate:    48000,
-		})
+		_, err = w.WriteBox(dops)
 		if err != nil {
 			return err
 		}
 
 	case *codecs.FLAC:
+		if codec.StreamInfo == nil {
+			return fmt.Errorf("StreamInfo not provided")
+		}
+
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <fLaC>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
-					Type: amp4.StrToBoxType("fLaC"),
+					Type: amp4.BoxTypeFLaC(),
 				},
 				DataReferenceIndex: 1,
 			},
@@ -1094,20 +1251,25 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 		// build METADATA_BLOCK_HEADER: is_last=1, block_type=0 (STREAMINFO), length=len(StreamInfo)
-		header := make([]byte, 4)
-		binary.BigEndian.PutUint32(header, 0x80000000|uint32(len(enc))&0xFFFFFF)
+		blocks := make([]byte, 4, 4+len(enc))
+		binary.BigEndian.PutUint32(blocks, 0x80000000|uint32(len(enc))&0xFFFFFF)
+		blocks = append(blocks, enc...)
 
 		_, err = w.WriteBox(&amp4.DfLa{ // <dfLa/>
-			Blocks: append(header, enc...),
+			Blocks: blocks,
 		})
 		if err != nil {
 			return err
 		}
 
 	case *codecs.MPEG4Audio:
-		var channelCount uint16
+		enc, err := codec.Config.Marshal()
+		if err != nil {
+			return err
+		}
 
-		if codec.Config.ChannelCount != 0 { //nolint:staticcheck
+		var channelCount uint16
+		if codec.Config.ChannelConfig == 0 && codec.Config.ChannelCount != 0 { //nolint:staticcheck
 			channelCount = uint16(codec.Config.ChannelCount) //nolint:staticcheck
 		} else {
 			switch {
@@ -1116,13 +1278,14 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 
 			case codec.Config.ChannelConfig == 7:
 				channelCount = 8
-
-			default:
-				return fmt.Errorf("MPEG-4 audio channelConfig = 0 is not supported (yet)")
 			}
 		}
 
-		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <mp4a>
+		if channelCount == 0 {
+			return fmt.Errorf("MPEG-4 audio channelConfig = 0 is not supported (yet)")
+		}
+
+		_, err = w.WriteBoxStart(&amp4.AudioSampleEntry{ // <mp4a>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
 					Type: amp4.BoxTypeMp4a(),
@@ -1136,8 +1299,6 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		if err != nil {
 			return err
 		}
-
-		enc, _ := codec.Config.Marshal()
 
 		_, err = w.WriteBox(&amp4.Esds{ // <esds/>
 			Descriptors: []amp4.Descriptor{
@@ -1176,6 +1337,14 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.MPEG1Audio:
+		if codec.SampleRate < 1 || codec.SampleRate > math.MaxUint16 {
+			return fmt.Errorf("invalid MPEG-1/2 Audio sample rate: %d", codec.SampleRate)
+		}
+
+		if codec.ChannelCount < 1 || codec.ChannelCount > math.MaxUint16 {
+			return fmt.Errorf("invalid MPEG-1/2 Audio channel count: %d", codec.ChannelCount)
+		}
+
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <mp4a>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
@@ -1185,7 +1354,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 			},
 			ChannelCount: uint16(codec.ChannelCount),
 			SampleSize:   16,
-			SampleRate:   uint32(codec.SampleRate * 65536),
+			SampleRate:   uint32(codec.SampleRate) << 16,
 		})
 		if err != nil {
 			return err
@@ -1223,6 +1392,26 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.AC3:
+		if codec.Fscod > 2 {
+			return fmt.Errorf("invalid AC-3 fscod: %d", codec.Fscod)
+		}
+
+		if codec.Bsid > 8 {
+			return fmt.Errorf("invalid AC-3 bit stream identification: %d", codec.Bsid)
+		}
+
+		if codec.Bsmod > 7 {
+			return fmt.Errorf("invalid AC-3 bit stream mode: %d", codec.Bsmod)
+		}
+
+		if codec.Acmod > 7 {
+			return fmt.Errorf("invalid AC-3 audio coding mode: %d", codec.Acmod)
+		}
+
+		if codec.BitRateCode > 18 {
+			return fmt.Errorf("invalid AC-3 bit rate code: %d", codec.BitRateCode)
+		}
+
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <ac-3>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
@@ -1230,37 +1419,20 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 				},
 				DataReferenceIndex: 1,
 			},
-			ChannelCount: uint16(codec.ChannelCount),
+			ChannelCount: uint16(ac3.ChannelCount(codec.Acmod, codec.LfeOn)),
 			SampleSize:   16,
-			SampleRate:   uint32(codec.SampleRate * 65536),
+			SampleRate:   uint32(ac3.SampleRate(codec.Fscod)) << 16,
 		})
 		if err != nil {
 			return err
 		}
 
-		var fscod uint8
-		switch codec.SampleRate {
-		case 48000:
-			fscod = 0
-		case 44100:
-			fscod = 1
-		case 32000:
-			fscod = 2
-		default:
-			return fmt.Errorf("unsupported sample rate: %v", codec.SampleRate)
-		}
-
 		_, err = w.WriteBox(&amp4.Dac3{ // <dac3/>
-			Fscod: fscod,
-			Bsid:  codec.Bsid,
-			Bsmod: codec.Bsmod,
-			Acmod: codec.Acmod,
-			LfeOn: func() uint8 {
-				if codec.LfeOn {
-					return 1
-				}
-				return 0
-			}(),
+			Fscod:       codec.Fscod,
+			Bsid:        codec.Bsid,
+			Bsmod:       codec.Bsmod,
+			Acmod:       codec.Acmod,
+			LfeOn:       boolToUint8(codec.LfeOn),
 			BitRateCode: codec.BitRateCode,
 		})
 		if err != nil {
@@ -1268,38 +1440,55 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.EAC3:
-		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <ec-3>
-			SampleEntry: amp4.SampleEntry{
-				AnyTypeBox: amp4.AnyTypeBox{
-					Type: amp4.StrToBoxType("ec-3"),
-				},
-				DataReferenceIndex: 1,
-			},
-			ChannelCount: uint16(codec.ChannelCount),
-			SampleSize:   16,
-			SampleRate:   uint32(codec.SampleRate * 65536),
-		})
+		if codec.Fscod > 2 {
+			return fmt.Errorf("invalid E-AC-3 fscod: %d", codec.Fscod)
+		}
+
+		if codec.DataRate > 8191 {
+			return fmt.Errorf("invalid E-AC-3 data rate: %d", codec.DataRate)
+		}
+
+		if codec.Bsmod > 7 {
+			return fmt.Errorf("invalid E-AC-3 bit stream mode: %d", codec.Bsmod)
+		}
+
+		if codec.Acmod > 7 {
+			return fmt.Errorf("invalid E-AC-3 audio coding mode: %d", codec.Acmod)
+		}
+
+		if codec.NumDepSub > 8 {
+			return fmt.Errorf("invalid E-AC-3 dependent substream count: %d", codec.NumDepSub)
+		}
+
+		if codec.ChanLoc > 511 || (codec.NumDepSub == 0 && codec.ChanLoc != 0) {
+			return fmt.Errorf("invalid E-AC-3 channel location: %d", codec.ChanLoc)
+		}
+
+		channelCount, err := eac3.ChannelCount(codec.Acmod, codec.LfeOn, codec.ChanLoc)
 		if err != nil {
 			return err
 		}
 
-		var fscod uint8
-		switch codec.SampleRate {
-		case 48000:
-			fscod = 0
-		case 44100:
-			fscod = 1
-		case 32000:
-			fscod = 2
-		default:
-			return fmt.Errorf("unsupported sample rate: %v", codec.SampleRate)
+		_, err = w.WriteBoxStart(&amp4.AudioSampleEntry{ // <ec-3>
+			SampleEntry: amp4.SampleEntry{
+				AnyTypeBox: amp4.AnyTypeBox{
+					Type: amp4.BoxTypeEC3(),
+				},
+				DataReferenceIndex: 1,
+			},
+			ChannelCount: uint16(channelCount),
+			SampleSize:   16,
+			SampleRate:   uint32(eac3.SampleRate(codec.Fscod, 0)) << 16,
+		})
+		if err != nil {
+			return err
 		}
 
 		_, err = w.WriteBox(&amp4.Dec3{
 			DataRate:  codec.DataRate,
 			NumIndSub: 0,
 			IndSubs: []amp4.Dec3IndSub{{
-				Fscod:     fscod,
+				Fscod:     codec.Fscod,
 				Bsid:      16,
 				Asvc:      boolToUint8(codec.Asvc),
 				Bsmod:     codec.Bsmod,
@@ -1314,6 +1503,20 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.LPCM:
+		if codec.SampleRate < 1 || codec.SampleRate > math.MaxUint16 {
+			return fmt.Errorf("invalid LPCM sample rate: %d", codec.SampleRate)
+		}
+
+		if codec.ChannelCount < 1 || codec.ChannelCount > math.MaxUint16 {
+			return fmt.Errorf("invalid LPCM channel count: %d", codec.ChannelCount)
+		}
+
+		switch codec.BitDepth {
+		case 8, 16, 24, 32:
+		default:
+			return fmt.Errorf("unsupported LPCM bit depth: %d", codec.BitDepth)
+		}
+
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <ipcm>
 			SampleEntry: amp4.SampleEntry{
 				AnyTypeBox: amp4.AnyTypeBox{
@@ -1323,7 +1526,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 			},
 			ChannelCount: uint16(codec.ChannelCount),
 			SampleSize:   uint16(codec.BitDepth), // FFmpeg leaves this to 16 instead of using real bit depth
-			SampleRate:   uint32(codec.SampleRate * 65536),
+			SampleRate:   uint32(codec.SampleRate) << 16,
 		})
 		if err != nil {
 			return err

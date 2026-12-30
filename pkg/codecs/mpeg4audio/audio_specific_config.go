@@ -16,16 +16,15 @@ type Config = AudioSpecificConfig
 type AudioSpecificConfig struct {
 	Type ObjectType
 
-	// this is guaranteed to be non-zero after unmarshaling.
+	// >= 1 and <= 16777215.
 	SampleRate int
 
-	// 0: channel layout defined by a PCE either in GASpecificConfig or the start of raw_data_block
-	// 1-6: channel count is equal to channel configuration
-	// 7: channel count is 8
-	// 8-15: reserved
+	// 0: channel layout defined by a PCE either in GASpecificConfig or the start of raw_data_block.
+	// 1-6: channel count is equal to channel configuration.
+	// 7: channel count is 8.
 	ChannelConfig uint8
 
-	// Deprecated: replaced by ChannelConfig
+	// Deprecated: replaced by ChannelConfig.
 	ChannelCount int
 
 	//
@@ -34,7 +33,7 @@ type AudioSpecificConfig struct {
 
 	ExtensionType ObjectType
 
-	// when ExtensionType is SBR / PS, this is guaranteed to be non-zero after unmarshaling.
+	// when ExtensionType is SBR / PS, >= 1 and <= 16777215.
 	ExtensionSampleRate int
 
 	//
@@ -254,7 +253,47 @@ func (c AudioSpecificConfig) Marshal() ([]byte, error) {
 }
 
 func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
-	if c.ExtensionType == ObjectTypeSBR || c.ExtensionType == ObjectTypePS {
+	if c.Type != ObjectTypeAACLC {
+		return fmt.Errorf("unsupported object type: %d", c.Type)
+	}
+
+	if c.SampleRate < 1 || c.SampleRate >= 1<<24 {
+		return fmt.Errorf("invalid sample rate: %d", c.SampleRate)
+	}
+
+	if c.ChannelConfig == 0 && c.ChannelCount != 0 {
+		switch {
+		case c.ChannelCount >= 1 && c.ChannelCount <= 6:
+			c.ChannelConfig = uint8(c.ChannelCount)
+
+		case c.ChannelCount == 8:
+			c.ChannelConfig = 7
+
+		default:
+			return fmt.Errorf("invalid channel count (%d)", c.ChannelCount)
+		}
+	}
+
+	if c.ChannelConfig > 7 {
+		return fmt.Errorf("unsupported channel configuration (%d)", c.ChannelConfig)
+	}
+
+	hasExtension := c.ExtensionType != 0
+	if hasExtension {
+		if c.ExtensionType != ObjectTypeSBR && c.ExtensionType != ObjectTypePS {
+			return fmt.Errorf("unsupported extension object type: %d", c.ExtensionType)
+		}
+
+		if c.ExtensionSampleRate < 1 || c.ExtensionSampleRate >= 1<<24 {
+			return fmt.Errorf("invalid extension sample rate: %d", c.ExtensionSampleRate)
+		}
+	}
+
+	if c.DependsOnCoreCoder && c.CoreCoderDelay >= 1<<14 {
+		return fmt.Errorf("invalid core coder delay: %d", c.CoreCoderDelay)
+	}
+
+	if hasExtension {
 		bits.WriteBitsUnsafe(buf, pos, uint64(c.ExtensionType), 5)
 	} else {
 		bits.WriteBitsUnsafe(buf, pos, uint64(c.Type), 5)
@@ -268,25 +307,9 @@ func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
 		bits.WriteBitsUnsafe(buf, pos, uint64(sampleRateIndex), 4)
 	}
 
-	if c.ChannelCount != 0 {
-		switch {
-		case c.ChannelCount == 0:
-			c.ChannelConfig = 0
-
-		case c.ChannelCount >= 1 && c.ChannelCount <= 6:
-			c.ChannelConfig = uint8(c.ChannelCount)
-
-		case c.ChannelCount == 8:
-			c.ChannelConfig = 7
-
-		default:
-			return fmt.Errorf("invalid channel count (%d)", c.ChannelCount)
-		}
-	}
-
 	bits.WriteBitsUnsafe(buf, pos, uint64(c.ChannelConfig), 4)
 
-	if c.ExtensionType == ObjectTypeSBR || c.ExtensionType == ObjectTypePS {
+	if hasExtension {
 		sampleRateIndex, ok = reverseSampleRates[c.ExtensionSampleRate]
 		if !ok {
 			bits.WriteBitsUnsafe(buf, pos, uint64(0x0F), 4)

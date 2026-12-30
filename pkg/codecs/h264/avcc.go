@@ -18,28 +18,28 @@ func (a *AVCC) Unmarshal(buf []byte) error {
 	bl := len(buf)
 	pos := 0
 	n := 0
-	auSize := 0
+	var auSize uint64
 
 	for {
 		if (bl - pos) < 4 {
 			return fmt.Errorf("invalid length")
 		}
 
-		l := int(binary.BigEndian.Uint32(buf[pos:]))
+		l := uint64(binary.BigEndian.Uint32(buf[pos:]))
 		pos += 4
 
 		if l != 0 {
-			if (auSize + l) > MaxAccessUnitSize {
-				return fmt.Errorf("access unit size (%d) is too big, maximum is %d", auSize+l, MaxAccessUnitSize)
+			auSize += l
+			if auSize > MaxAccessUnitSize {
+				return fmt.Errorf("access unit size (%d) is too big, maximum is %d", auSize, MaxAccessUnitSize)
 			}
 
-			if (bl - pos) < l {
+			if l > uint64(bl-pos) {
 				return fmt.Errorf("invalid length")
 			}
 
-			auSize += l
 			n++
-			pos += l
+			pos += int(l)
 		}
 
 		if (bl - pos) == 0 {

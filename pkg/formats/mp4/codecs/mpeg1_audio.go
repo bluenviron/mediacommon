@@ -2,7 +2,10 @@ package codecs
 
 // MPEG1Audio is a MPEG-1 Audio codec.
 type MPEG1Audio struct {
-	SampleRate   int
+	// >= 1 and <= 65535.
+	SampleRate int
+
+	// >= 1 and <= 65535.
 	ChannelCount int
 }
 

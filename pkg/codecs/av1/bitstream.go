@@ -27,16 +27,17 @@ func (bs *Bitstream) Unmarshal(buf []byte) error {
 			return err
 		}
 
-		obuAndSizeLen := 1 + int(size) + n
-		if len(buf) < obuAndSizeLen {
+		payload := buf[1+n:]
+		if uint64(size) > uint64(len(payload)) {
 			return fmt.Errorf("not enough bytes")
 		}
 
-		obu := make([]byte, 1+int(size))
+		payloadSize := int(size)
+		obu := make([]byte, 1+payloadSize)
 		obu[0] = buf[0] & 0b11111101
-		copy(obu[1:], buf[1+n:])
+		copy(obu[1:], payload)
 
-		buf = buf[obuAndSizeLen:]
+		buf = payload[payloadSize:]
 
 		*bs = append(*bs, obu)
 

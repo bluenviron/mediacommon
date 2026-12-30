@@ -78,11 +78,21 @@ func TestSyncInfoUnmarshal(t *testing.T) {
 			require.Equal(t, ca.syncInfo, s)
 
 			require.Equal(t, ca.frameSizes, s.FrameSize())
-			require.Equal(t, ca.sampleRate, s.SampleRate())
-			require.Equal(t, ca.channelCount, s.ChannelCount())
+
+			require.Equal(t, ca.sampleRate, eac3.SampleRate(s.Fscod, s.Fscod2))
+
+			channelCount, err := eac3.ChannelCount(s.Acmod, s.Lfeon, 0)
+			require.NoError(t, err)
+			require.Equal(t, ca.channelCount, channelCount)
 			require.Equal(t, ca.numBlocks, s.NumBlocks())
 		})
 	}
+}
+
+func TestSyncInfoUnmarshalInvalidFscod2(t *testing.T) {
+	var syncInfo eac3.SyncInfo
+	err := syncInfo.Unmarshal([]byte{0x0B, 0x77, 0x01, 0xFF, 0xF4, 0x80, 0, 0}) // fscod=3, fscod2=3
+	require.EqualError(t, err, "invalid fscod2")
 }
 
 func FuzzSyncInfoUnmarshal(f *testing.F) {
@@ -90,16 +100,19 @@ func FuzzSyncInfoUnmarshal(f *testing.F) {
 		f.Add(ca.enc)
 	}
 
-	f.Fuzz(func(_ *testing.T, b []byte) {
+	f.Fuzz(func(t *testing.T, b []byte) {
 		var syncInfo eac3.SyncInfo
 		err := syncInfo.Unmarshal(b)
 		if err != nil {
 			return
 		}
 
-		syncInfo.FrameSize() //nolint:staticcheck
-		syncInfo.SampleRate()
-		syncInfo.ChannelCount()
-		syncInfo.NumBlocks() //nolint:staticcheck
+		require.Positive(t, syncInfo.FrameSize())
+		require.Positive(t, eac3.SampleRate(syncInfo.Fscod, syncInfo.Fscod2))
+
+		channelCount, err := eac3.ChannelCount(syncInfo.Acmod, syncInfo.Lfeon, 0)
+		require.NoError(t, err)
+		require.Positive(t, channelCount)
+		require.Positive(t, syncInfo.NumBlocks())
 	})
 }

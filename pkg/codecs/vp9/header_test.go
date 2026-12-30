@@ -75,6 +75,11 @@ func TestHeaderUnmarshal(t *testing.T) {
 	}
 }
 
+func TestHeaderIsRandomAccess(t *testing.T) {
+	h := vp9.Header{ShowExistingFrame: true}
+	require.False(t, h.IsRandomAccess())
+}
+
 func FuzzHeaderUnmarshal(f *testing.F) {
 	for _, ca := range casesHeader {
 		f.Add(ca.byts)

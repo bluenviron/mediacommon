@@ -169,7 +169,6 @@ func TestAudioMuxElementUnmarshalPayloadLengthTooBig(t *testing.T) {
 						Type:          2,
 						SampleRate:    48000,
 						ChannelConfig: 1,
-						ChannelCount:  1,
 					},
 					LatmBufferFullness: 255,
 				}},

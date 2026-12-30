@@ -2,6 +2,7 @@ package fmp4_test
 
 import (
 	"bytes"
+	"strconv"
 	"testing"
 
 	amp4 "github.com/abema/go-mp4"
@@ -882,9 +883,7 @@ var casesInit = []struct {
 				{
 					ID:        1,
 					TimeScale: 48000,
-					Codec: &codecs.Opus{
-						ChannelCount: 2,
-					},
+					Codec:     &codecs.Opus{ChannelCount: 2},
 				},
 			},
 		},
@@ -1280,8 +1279,8 @@ var casesInit = []struct {
 					ID:        1,
 					TimeScale: 90000,
 					Codec: &codecs.AC3{
-						SampleRate:   48000,
-						ChannelCount: 6,
+						SampleRate:   48000, //nolint:staticcheck
+						ChannelCount: 6,     //nolint:staticcheck
 						Bsid:         0x8,
 						Bsmod:        0x0,
 						Acmod:        0x7,
@@ -1377,8 +1376,8 @@ var casesInit = []struct {
 					ID:        1,
 					TimeScale: 90000,
 					Codec: &codecs.EAC3{
-						SampleRate:   48000,
-						ChannelCount: 6, // 5.1 surround
+						SampleRate:   48000, //nolint:staticcheck
+						ChannelCount: 6,     //nolint:staticcheck // 5.1 surround
 						DataRate:     640,
 						Asvc:         false,
 						Bsmod:        0,
@@ -1452,7 +1451,7 @@ var casesInit = []struct {
 			0x00, 0x00, 0x08, 0x00, 0x10, 0x00, 0x00, 0x00,
 			0x00, 0xbb, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
 			0x0e, 0x64, 0x65, 0x63, 0x33, 0x18, 0x00, 0x20,
-			0x0f, 0x02, 0x18, 0x00, 0x00, 0x00, 0x14, 0x62,
+			0x0f, 0x02, 0x02, 0x00, 0x00, 0x00, 0x14, 0x62,
 			0x74, 0x72, 0x74, 0x00, 0x00, 0x00, 0x00, 0x00,
 			0x01, 0xf7, 0x39, 0x00, 0x01, 0xf7, 0x39, 0x00,
 			0x00, 0x00, 0x10, 0x73, 0x74, 0x74, 0x73, 0x00,
@@ -1476,15 +1475,15 @@ var casesInit = []struct {
 					ID:        1,
 					TimeScale: 90000,
 					Codec: &codecs.EAC3{
-						SampleRate:   48000,
-						ChannelCount: 8, // 7.1 surround
+						SampleRate:   48000, //nolint:staticcheck
+						ChannelCount: 8,     //nolint:staticcheck // 7.1 surround
 						DataRate:     768,
 						Asvc:         false,
 						Bsmod:        0,
 						Acmod:        7,
 						LfeOn:        true,
-						NumDepSub:    1,           // 1 dependent substream
-						ChanLoc:      0b000011000, // Lrs, Rrs positions
+						NumDepSub:    1,      // 1 dependent substream
+						ChanLoc:      1 << 1, // Lrs/Rrs pair
 					},
 				},
 			},
@@ -1889,6 +1888,35 @@ var casesInit = []struct {
 			},
 		},
 	},
+}
+
+func initWithEditedCodecBox(t *testing.T, fixture string, entry, child string, edit func(amp4.IBox)) []byte {
+	t.Helper()
+
+	var data []byte
+	for _, ca := range casesInit {
+		if ca.name == fixture {
+			data = bytes.Clone(ca.enc)
+			break
+		}
+	}
+	require.NotEmpty(t, data)
+
+	boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(data), nil, amp4.BoxPath{
+		amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+		amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), amp4.StrToBoxType(entry), amp4.StrToBoxType(child),
+	})
+	require.NoError(t, err)
+	require.Len(t, boxes, 1)
+	box := boxes[0]
+	edit(box.Payload)
+
+	var payload bytes.Buffer
+	_, err = amp4.Marshal(&payload, box.Payload, box.Info.Context)
+	require.NoError(t, err)
+	require.Equal(t, box.Info.Size-box.Info.HeaderSize, uint64(payload.Len()))
+	copy(data[box.Info.Offset+box.Info.HeaderSize:], payload.Bytes())
+	return data
 }
 
 func TestInitUnmarshal(t *testing.T) {
@@ -2491,6 +2519,161 @@ func TestInitUnmarshalOnly(t *testing.T) {
 	}
 }
 
+func TestInitUnmarshalInvalidCodecParameters(t *testing.T) {
+	for _, ca := range []struct {
+		name    string
+		fixture string
+		entry   string
+		child   string
+		edit    func(amp4.IBox)
+		wantErr string
+	}{
+		{
+			"VP9 profile", "vp9", "vp09", "vpcC",
+			func(b amp4.IBox) { b.(*amp4.VpcC).Profile = 4 },
+			"invalid VP9 profile: 4",
+		},
+		{
+			"VP9 bit depth", "vp9", "vp09", "vpcC",
+			func(b amp4.IBox) { b.(*amp4.VpcC).BitDepth = 0 },
+			"invalid VP9 bit depth: 0",
+		},
+		{
+			"VP9 chroma subsampling", "vp9", "vp09", "vpcC",
+			func(b amp4.IBox) { b.(*amp4.VpcC).ChromaSubsampling = 4 },
+			"invalid VP9 chroma subsampling: 4",
+		},
+		{
+			"Opus output channel count", "opus", "Opus", "dOps",
+			func(b amp4.IBox) { b.(*amp4.DOps).OutputChannelCount = 0 },
+			"invalid Opus output channel count: 0",
+		},
+		{
+			"Opus too many output channels", "opus", "Opus", "dOps",
+			func(b amp4.IBox) { b.(*amp4.DOps).OutputChannelCount = 9 },
+			"invalid Opus output channel count: 9",
+		},
+		{
+			"AC-3 reserved fscod", "ac-3", "ac-3", "dac3",
+			func(b amp4.IBox) { b.(*amp4.Dac3).Fscod = 3 },
+			"invalid AC-3 fscod: 3",
+		},
+		{
+			"AC-3 bit stream identification", "ac-3", "ac-3", "dac3",
+			func(b amp4.IBox) { b.(*amp4.Dac3).Bsid = 9 },
+			"invalid AC-3 bit stream identification: 9",
+		},
+		{
+			"AC-3 bit rate code", "ac-3", "ac-3", "dac3",
+			func(b amp4.IBox) { b.(*amp4.Dac3).BitRateCode = 19 },
+			"invalid AC-3 bit rate code: 19",
+		},
+		{
+			"E-AC-3 reserved fscod", "e-ac-3 5.1", "ec-3", "dec3",
+			func(b amp4.IBox) { b.(*amp4.Dec3).IndSubs[0].Fscod = 3 },
+			"invalid E-AC-3 fscod: 3",
+		},
+		{
+			"E-AC-3 unsupported bsid", "e-ac-3 5.1", "ec-3", "dec3",
+			func(b amp4.IBox) { b.(*amp4.Dec3).IndSubs[0].Bsid = 17 },
+			"unsupported bsid: 17",
+		},
+		{
+			"E-AC-3 dependent substream count", "e-ac-3 7.1", "ec-3", "dec3",
+			func(b amp4.IBox) { b.(*amp4.Dec3).IndSubs[0].NumDepSub = 9 },
+			"invalid E-AC-3 dependent substream count: 9",
+		},
+		{
+			"E-AC-3 too many programme channels", "e-ac-3 7.1", "ec-3", "dec3",
+			func(b amp4.IBox) {
+				b.(*amp4.Dec3).IndSubs[0].NumDepSub = 8
+				b.(*amp4.Dec3).IndSubs[0].ChanLoc = 0x77
+			},
+			"invalid E-AC-3 channel count: 17",
+		},
+		{
+			"FLAC first block type", "flac", "fLaC", "dfLa",
+			func(b amp4.IBox) { b.(*amp4.DfLa).Blocks[0] |= 1 },
+			"FLAC dfLa box must start with a 34-byte STREAMINFO block",
+		},
+		{
+			"FLAC STREAMINFO length", "flac", "fLaC", "dfLa",
+			func(b amp4.IBox) { b.(*amp4.DfLa).Blocks[3] = 33 },
+			"FLAC dfLa box must start with a 34-byte STREAMINFO block",
+		},
+		{
+			"FLAC bit depth", "flac", "fLaC", "dfLa",
+			func(b amp4.IBox) {
+				// Clear the five STREAMINFO bits holding bit depth minus one.
+				blocks := b.(*amp4.DfLa).Blocks
+				blocks[4+12] &^= 1
+				blocks[4+13] &^= 0xf0
+			},
+			"invalid bit depth",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			data := initWithEditedCodecBox(t, ca.fixture, ca.entry, ca.child, ca.edit)
+			var init fmp4.Init
+			require.EqualError(t, init.Unmarshal(bytes.NewReader(data)), ca.wantErr)
+		})
+	}
+}
+
+func TestInitUnmarshalOpusUsesDOpsChannelCount(t *testing.T) {
+	data := initWithEditedCodecBox(t, "opus", "Opus", "dOps", func(b amp4.IBox) {
+		// Leave the sample entry at two channels and the mapping family at zero.
+		b.(*amp4.DOps).OutputChannelCount = 6
+	})
+
+	var init fmp4.Init
+	require.NoError(t, init.Unmarshal(bytes.NewReader(data)))
+	require.Len(t, init.Tracks, 1)
+	require.Equal(t, &codecs.Opus{ChannelCount: 6}, init.Tracks[0].Codec)
+}
+
+func TestInitUnmarshalAACRejectsChannelConfigZero(t *testing.T) {
+	config := mpeg4audio.AudioSpecificConfig{
+		Type:       mpeg4audio.ObjectTypeAACLC,
+		SampleRate: 44100,
+	}
+	encoded, err := config.Marshal()
+	require.NoError(t, err)
+
+	data := initWithEditedCodecBox(t, "mpeg-4 audio", "mp4a", "esds", func(b amp4.IBox) {
+		// A zero channel configuration permits the PCE to be carried in samples.
+		esds := b.(*amp4.Esds)
+		for i := range esds.Descriptors {
+			descriptor := &esds.Descriptors[i]
+			if descriptor.Tag == amp4.DecSpecificInfoTag {
+				require.Len(t, descriptor.Data, len(encoded))
+				descriptor.Data = encoded
+				return
+			}
+		}
+		t.Fatal("DecoderSpecificInfo descriptor not found")
+	})
+
+	var init fmp4.Init
+	require.EqualError(t, init.Unmarshal(bytes.NewReader(data)), "AAC channel configuration 0 is not supported (yet)")
+}
+
+func TestInitUnmarshal8BitLPCM(t *testing.T) {
+	original := fmp4.Init{
+		Tracks: []*fmp4.InitTrack{{
+			ID:        1,
+			TimeScale: 48000,
+			Codec:     &codecs.LPCM{BitDepth: 8, SampleRate: 48000, ChannelCount: 1},
+		}},
+	}
+	var buf seekablebuffer.Buffer
+	require.NoError(t, original.Marshal(&buf))
+
+	var decoded fmp4.Init
+	require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+	require.Equal(t, original, decoded)
+}
+
 func TestInitMarshal(t *testing.T) {
 	for _, ca := range casesInit {
 		t.Run(ca.name, func(t *testing.T) {
@@ -2498,6 +2681,65 @@ func TestInitMarshal(t *testing.T) {
 			err := ca.dec.Marshal(&buf)
 			require.NoError(t, err)
 			require.Equal(t, ca.enc, buf.Bytes())
+		})
+	}
+}
+
+func TestInitMarshalOpusChannels(t *testing.T) {
+	for _, ca := range []struct {
+		channelCount int
+		family       uint8
+		streamCount  uint8
+		coupledCount uint8
+		mapping      []uint8
+	}{
+		{1, 0, 0, 0, nil},
+		{2, 0, 0, 0, nil},
+		{3, 1, 2, 1, []uint8{0, 2, 1}},
+		{4, 1, 2, 2, []uint8{0, 1, 2, 3}},
+		{5, 1, 3, 2, []uint8{0, 4, 1, 2, 3}},
+		{6, 1, 4, 2, []uint8{0, 4, 1, 2, 3, 5}},
+		{7, 1, 4, 3, []uint8{0, 4, 1, 2, 3, 5, 6}},
+		{8, 1, 5, 3, []uint8{0, 6, 1, 2, 3, 4, 5, 7}},
+	} {
+		t.Run(strconv.Itoa(ca.channelCount), func(t *testing.T) {
+			init := fmp4.Init{
+				Tracks: []*fmp4.InitTrack{{
+					ID:        1,
+					TimeScale: 48000,
+					Codec:     &codecs.Opus{ChannelCount: ca.channelCount},
+				}},
+			}
+
+			var buf seekablebuffer.Buffer
+			err := init.Marshal(&buf)
+			require.NoError(t, err)
+
+			entryPath := amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), amp4.BoxTypeOpus(),
+			}
+			boxes, err := amp4.ExtractBoxesWithPayload(bytes.NewReader(buf.Bytes()), nil, []amp4.BoxPath{
+				entryPath, append(entryPath, amp4.BoxTypeDOps()),
+			})
+			require.NoError(t, err)
+			require.Len(t, boxes, 2)
+
+			require.Equal(t, uint16(ca.channelCount), boxes[0].Payload.(*amp4.AudioSampleEntry).ChannelCount)
+			require.Equal(t, &amp4.DOps{
+				OutputChannelCount:   uint8(ca.channelCount),
+				PreSkip:              312,
+				InputSampleRate:      48000,
+				ChannelMappingFamily: ca.family,
+				StreamCount:          ca.streamCount,
+				CoupledCount:         ca.coupledCount,
+				ChannelMapping:       ca.mapping,
+			}, boxes[1].Payload)
+
+			var dec fmp4.Init
+			err = dec.Unmarshal(bytes.NewReader(buf.Bytes()))
+			require.NoError(t, err)
+			require.Equal(t, init, dec)
 		})
 	}
 }
@@ -2548,6 +2790,375 @@ func TestInitMarshalEmptyParameters(t *testing.T) {
 			var buf seekablebuffer.Buffer
 			err := i.Marshal(&buf)
 			require.Error(t, err)
+		})
+	}
+}
+
+func TestInitMarshalH26xParameterSizes(t *testing.T) {
+	var hevc *codecs.H265
+	for _, ca := range casesInit {
+		if ca.name == "h265" {
+			hevc = ca.dec.Tracks[0].Codec.(*codecs.H265)
+			break
+		}
+	}
+	require.NotNil(t, hevc)
+
+	const h264Err = "H264 parameter exceeds 65535 bytes"
+	const h265Err = "H265 parameter exceeds 65535 bytes"
+	oversized := make([]byte, 65536)
+	maxSize := oversized[:65535]
+	for _, ca := range []struct {
+		name    string
+		codec   codecs.Codec
+		wantErr string
+	}{
+		{"H264 SPS", &codecs.H264{SPS: oversized, PPS: testVideoTrack.PPS}, h264Err},
+		{"H264 PPS", &codecs.H264{SPS: testVideoTrack.SPS, PPS: oversized}, h264Err},
+		{"H265 VPS", &codecs.H265{VPS: oversized, SPS: hevc.SPS, PPS: hevc.PPS}, h265Err},
+		{"H265 SPS", &codecs.H265{VPS: hevc.VPS, SPS: oversized, PPS: hevc.PPS}, h265Err},
+		{"H265 PPS", &codecs.H265{VPS: hevc.VPS, SPS: hevc.SPS, PPS: oversized}, h265Err},
+		{"H264 maximum size", &codecs.H264{SPS: testVideoTrack.SPS, PPS: maxSize}, ""},
+		{"H265 maximum size", &codecs.H265{VPS: maxSize, SPS: hevc.SPS, PPS: hevc.PPS}, ""},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			original := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 90000, Codec: ca.codec}}}
+			var buf seekablebuffer.Buffer
+			err := original.Marshal(&buf)
+			if ca.wantErr != "" {
+				require.EqualError(t, err, ca.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			var decoded fmp4.Init
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Equal(t, original, decoded)
+		})
+	}
+}
+
+func TestInitMarshalAudioSampleEntryLimits(t *testing.T) {
+	for _, ca := range []struct {
+		name    string
+		codec   codecs.Codec
+		wantErr string
+	}{
+		{"Opus zero channels", &codecs.Opus{}, "invalid Opus output channel count: 0"},
+		{"Opus too many channels", &codecs.Opus{ChannelCount: 9}, "invalid Opus output channel count: 9"},
+		{"Opus channel count overflow", &codecs.Opus{ChannelCount: 256}, "invalid Opus output channel count: 256"},
+		{
+			"AAC zero channel configuration",
+			&codecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
+				Type:       mpeg4audio.ObjectTypeAACLC,
+				SampleRate: 48000,
+			}},
+			"MPEG-4 audio channelConfig = 0 is not supported (yet)",
+		},
+		{
+			"AAC invalid channel count",
+			&codecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
+				Type:         mpeg4audio.ObjectTypeAACLC,
+				SampleRate:   48000,
+				ChannelCount: 7, //nolint:staticcheck
+			}},
+			"invalid channel count (7)",
+		},
+		{
+			"MPEG-1 Audio zero rate", &codecs.MPEG1Audio{ChannelCount: 2},
+			"invalid MPEG-1/2 Audio sample rate: 0",
+		},
+		{
+			"MPEG-1 Audio rate too high", &codecs.MPEG1Audio{SampleRate: 65536, ChannelCount: 2},
+			"invalid MPEG-1/2 Audio sample rate: 65536",
+		},
+		{
+			"MPEG-1 Audio zero channels", &codecs.MPEG1Audio{SampleRate: 48000},
+			"invalid MPEG-1/2 Audio channel count: 0",
+		},
+		{
+			"MPEG-1 Audio too many channels", &codecs.MPEG1Audio{SampleRate: 48000, ChannelCount: 65536},
+			"invalid MPEG-1/2 Audio channel count: 65536",
+		},
+		{"MPEG-1 Audio lower bounds", &codecs.MPEG1Audio{SampleRate: 1, ChannelCount: 1}, ""},
+		{"MPEG-1 Audio upper bounds", &codecs.MPEG1Audio{SampleRate: 65535, ChannelCount: 65535}, ""},
+		{"AC-3 reserved fscod", &codecs.AC3{Fscod: 3}, "invalid AC-3 fscod: 3"},
+		{"AC-3 oversized fscod", &codecs.AC3{Fscod: 4}, "invalid AC-3 fscod: 4"},
+		{"E-AC-3 reserved fscod", &codecs.EAC3{Fscod: 3}, "invalid E-AC-3 fscod: 3"},
+		{"E-AC-3 oversized fscod", &codecs.EAC3{Fscod: 4}, "invalid E-AC-3 fscod: 4"},
+		{"LPCM zero rate", &codecs.LPCM{BitDepth: 16, ChannelCount: 2}, "invalid LPCM sample rate: 0"},
+		{
+			"LPCM rate too high", &codecs.LPCM{BitDepth: 16, SampleRate: 65536, ChannelCount: 2},
+			"invalid LPCM sample rate: 65536",
+		},
+		{"LPCM zero channels", &codecs.LPCM{BitDepth: 16, SampleRate: 48000}, "invalid LPCM channel count: 0"},
+		{
+			"LPCM too many channels", &codecs.LPCM{BitDepth: 16, SampleRate: 48000, ChannelCount: 65536},
+			"invalid LPCM channel count: 65536",
+		},
+		{
+			"LPCM unsupported bit depth", &codecs.LPCM{BitDepth: 12, SampleRate: 48000, ChannelCount: 2},
+			"unsupported LPCM bit depth: 12",
+		},
+		{"LPCM lower bounds", &codecs.LPCM{BitDepth: 8, SampleRate: 1, ChannelCount: 1}, ""},
+		{"LPCM upper bounds", &codecs.LPCM{BitDepth: 32, SampleRate: 65535, ChannelCount: 65535}, ""},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			original := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 48000, Codec: ca.codec}}}
+			var buf seekablebuffer.Buffer
+			err := original.Marshal(&buf)
+			if ca.wantErr != "" {
+				require.EqualError(t, err, ca.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			var decoded fmp4.Init
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Equal(t, original, decoded)
+		})
+	}
+}
+
+func TestInitMarshalAC3ChannelCount(t *testing.T) {
+	for _, ca := range []struct {
+		name         string
+		codec        *codecs.AC3
+		channelCount uint16
+	}{
+		{"mono", &codecs.AC3{Acmod: 1}, 1},
+		{
+			"5.1 with conflicting legacy count",
+			&codecs.AC3{Acmod: 7, LfeOn: true, ChannelCount: 2}, //nolint:staticcheck
+			6,
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			init := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 48000, Codec: ca.codec}}}
+			var buf seekablebuffer.Buffer
+			require.NoError(t, init.Marshal(&buf))
+
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), amp4.BoxTypeAC3(),
+			})
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			require.Equal(t, ca.channelCount, boxes[0].Payload.(*amp4.AudioSampleEntry).ChannelCount)
+		})
+	}
+}
+
+func TestInitMarshalDolbySampleRates(t *testing.T) {
+	for fscod, rate := range []int{48000, 44100, 32000} {
+		t.Run(strconv.Itoa(rate), func(t *testing.T) {
+			original := fmp4.Init{Tracks: []*fmp4.InitTrack{
+				{ID: 1, TimeScale: uint32(rate), Codec: &codecs.AC3{
+					Fscod: uint8(fscod), Acmod: 7, LfeOn: true,
+					SampleRate: 96000, ChannelCount: 1, //nolint:staticcheck // intentionally conflicting legacy fields
+				}},
+				{ID: 2, TimeScale: uint32(rate), Codec: &codecs.EAC3{
+					Fscod: uint8(fscod), Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
+					SampleRate: 96000, ChannelCount: 1, //nolint:staticcheck // intentionally conflicting legacy fields
+				}},
+			}}
+			var buf seekablebuffer.Buffer
+			require.NoError(t, original.Marshal(&buf))
+
+			var decoded fmp4.Init
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Len(t, decoded.Tracks, 2)
+			require.Equal(t, &codecs.AC3{
+				Fscod: uint8(fscod), Acmod: 7, LfeOn: true,
+				SampleRate: rate, ChannelCount: 6, //nolint:staticcheck
+			}, decoded.Tracks[0].Codec)
+			require.Equal(t, &codecs.EAC3{
+				Fscod: uint8(fscod), Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
+				SampleRate: rate, ChannelCount: 8, //nolint:staticcheck
+			}, decoded.Tracks[1].Codec)
+
+			for _, ca := range []struct {
+				boxType  amp4.BoxType
+				channels uint16
+			}{
+				{amp4.BoxTypeAC3(), 6},
+				{amp4.BoxTypeEC3(), 8},
+			} {
+				boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, amp4.BoxPath{
+					amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+					amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), ca.boxType,
+				})
+				require.NoError(t, err)
+				require.Len(t, boxes, 1)
+				entry := boxes[0].Payload.(*amp4.AudioSampleEntry)
+				require.Equal(t, ca.channels, entry.ChannelCount)
+				require.Equal(t, uint32(rate)<<16, entry.SampleRate)
+			}
+		})
+	}
+}
+
+func TestInitMarshalCodecParameterLimits(t *testing.T) {
+	for _, ca := range []struct {
+		name    string
+		codec   codecs.Codec
+		wantErr string
+	}{
+		{"VP9 width too high", &codecs.VP9{Width: 65536, Height: 480, BitDepth: 8}, "invalid VP9 width: 65536"},
+		{"VP9 zero height", &codecs.VP9{Width: 640, BitDepth: 8}, "invalid VP9 height: 0"},
+		{"VP9 profile", &codecs.VP9{Width: 640, Height: 480, BitDepth: 8, Profile: 4}, "invalid VP9 profile: 4"},
+		{"VP9 bit depth", &codecs.VP9{Width: 640, Height: 480, BitDepth: 9}, "invalid VP9 bit depth: 9"},
+		{
+			"VP9 chroma subsampling",
+			&codecs.VP9{Width: 640, Height: 480, BitDepth: 8, ChromaSubsampling: 4},
+			"invalid VP9 chroma subsampling: 4",
+		},
+		{
+			"VP9 bounds", &codecs.VP9{Width: 65535, Height: 1, Profile: 3, BitDepth: 12, ChromaSubsampling: 3}, "",
+		},
+		{"MJPEG negative width", &codecs.MJPEG{Width: -1, Height: 480}, "invalid M-JPEG width: -1"},
+		{"MJPEG height too high", &codecs.MJPEG{Width: 640, Height: 65536}, "invalid M-JPEG height: 65536"},
+		{"MJPEG bounds", &codecs.MJPEG{Width: 1, Height: 65535}, ""},
+		{"FLAC missing stream info", &codecs.FLAC{}, "StreamInfo not provided"},
+		{
+			"FLAC bit depth too low",
+			&codecs.FLAC{StreamInfo: &flac.StreamInfo{SampleRate: 48000, ChannelCount: 1, BitDepth: 3}},
+			"invalid BitDepth: 3",
+		},
+		{
+			"FLAC bit depth too high",
+			&codecs.FLAC{StreamInfo: &flac.StreamInfo{SampleRate: 48000, ChannelCount: 1, BitDepth: 33}},
+			"invalid BitDepth: 33",
+		},
+		{
+			"FLAC maximum bit depth",
+			&codecs.FLAC{StreamInfo: &flac.StreamInfo{SampleRate: 48000, ChannelCount: 1, BitDepth: 32}},
+			"",
+		},
+		{
+			"AC-3 bit stream identification", &codecs.AC3{Bsid: 9},
+			"invalid AC-3 bit stream identification: 9",
+		},
+		{
+			"AC-3 bit stream mode", &codecs.AC3{Bsmod: 8},
+			"invalid AC-3 bit stream mode: 8",
+		},
+		{
+			"AC-3 audio coding mode", &codecs.AC3{Acmod: 8},
+			"invalid AC-3 audio coding mode: 8",
+		},
+		{
+			"AC-3 bit rate code", &codecs.AC3{BitRateCode: 19},
+			"invalid AC-3 bit rate code: 19",
+		},
+		{
+			"AC-3 maximum metadata values",
+			&codecs.AC3{
+				Bsid: 8, Bsmod: 7, Acmod: 7, BitRateCode: 18,
+				SampleRate: 48000, ChannelCount: 5, //nolint:staticcheck
+			},
+			"",
+		},
+		{
+			"E-AC-3 data rate", &codecs.EAC3{DataRate: 8192},
+			"invalid E-AC-3 data rate: 8192",
+		},
+		{
+			"E-AC-3 bit stream mode", &codecs.EAC3{Bsmod: 8},
+			"invalid E-AC-3 bit stream mode: 8",
+		},
+		{
+			"E-AC-3 audio coding mode", &codecs.EAC3{Acmod: 8},
+			"invalid E-AC-3 audio coding mode: 8",
+		},
+		{
+			"E-AC-3 dependent substream count", &codecs.EAC3{NumDepSub: 9},
+			"invalid E-AC-3 dependent substream count: 9",
+		},
+		{
+			"E-AC-3 channel location", &codecs.EAC3{NumDepSub: 1, ChanLoc: 512},
+			"invalid E-AC-3 channel location: 512",
+		},
+		{
+			"E-AC-3 channel location without dependent substreams", &codecs.EAC3{ChanLoc: 2},
+			"invalid E-AC-3 channel location: 2",
+		},
+		{
+			"E-AC-3 too many programme channels", &codecs.EAC3{Acmod: 7, LfeOn: true, NumDepSub: 8, ChanLoc: 0x77},
+			"invalid E-AC-3 channel count: 17",
+		},
+		{
+			"E-AC-3 maximum data rate, dependent substreams and programme channels",
+			&codecs.EAC3{
+				Fscod: 0, DataRate: 8191, Asvc: true, Bsmod: 7, Acmod: 7, LfeOn: true, NumDepSub: 8, ChanLoc: 0x73,
+				SampleRate: 48000, ChannelCount: 16, //nolint:staticcheck
+			},
+			"",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			original := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 48000, Codec: ca.codec}}}
+			var buf seekablebuffer.Buffer
+			err := original.Marshal(&buf)
+			if ca.wantErr != "" {
+				require.EqualError(t, err, ca.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			var decoded fmp4.Init
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Equal(t, original, decoded)
+		})
+	}
+}
+
+func TestInitMarshalMPEGVideoObjectType(t *testing.T) {
+	for _, ca := range []struct {
+		name       string
+		config     []byte
+		objectType uint8
+	}{
+		{
+			"MPEG-1",
+			[]byte{0x00, 0x00, 0x01, 0xb3, 0x16, 0x00, 0x90, 0x13, 0xff, 0xff, 0xe0, 0x18},
+			0x6a,
+		},
+		{
+			"MPEG-2",
+			[]byte{
+				0x00, 0x00, 0x01, 0xb3, 0x78, 0x04, 0x38, 0x35, 0xff, 0xff, 0xe0, 0x18,
+				0x00, 0x00, 0x01, 0xb5, 0x14, 0x4a, 0x00, 0x01, 0x00, 0x00,
+			},
+			0x61,
+		},
+		{
+			"incomplete sequence header",
+			[]byte{0x00, 0x00, 0x01, 0xb3, 0x16, 0x00, 0x90, 0x13, 0xff, 0xff, 0xe0},
+			0x61,
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			original := fmp4.Init{Tracks: []*fmp4.InitTrack{{
+				ID:        1,
+				TimeScale: 90000,
+				Codec:     &codecs.MPEG1Video{Config: ca.config},
+			}}}
+			var buf seekablebuffer.Buffer
+			require.NoError(t, original.Marshal(&buf))
+
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), amp4.BoxTypeMp4v(), amp4.BoxTypeEsds(),
+			})
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			config := boxes[0].Payload.(*amp4.Esds).Descriptors[1].DecoderConfigDescriptor
+			require.Equal(t, ca.objectType, config.ObjectTypeIndication)
+
+			var decoded fmp4.Init
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Equal(t, original, decoded)
 		})
 	}
 }

@@ -5,12 +5,14 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"testing"
 
 	amp4 "github.com/abema/go-mp4"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/flac"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/pmp4"
@@ -180,9 +182,7 @@ var casesPresentation = []struct {
 				{
 					ID:        7,
 					TimeScale: 90000,
-					Codec: &codecs.Opus{
-						ChannelCount: 2,
-					},
+					Codec:     &codecs.Opus{ChannelCount: 2},
 					Samples: []*pmp4.Sample{{
 						Duration:    90000,
 						PayloadSize: 2,
@@ -229,8 +229,8 @@ var casesPresentation = []struct {
 					ID:        10,
 					TimeScale: 90000,
 					Codec: &codecs.AC3{
-						SampleRate:   48000,
-						ChannelCount: 6,
+						SampleRate:   48000, //nolint:staticcheck
+						ChannelCount: 6,     //nolint:staticcheck
 						Bsid:         0x8,
 						Bsmod:        0x0,
 						Acmod:        0x7,
@@ -1728,9 +1728,7 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				Tracks: []*pmp4.Track{{
 					ID:        1,
 					TimeScale: 48000,
-					Codec: &codecs.Opus{
-						ChannelCount: 2,
-					},
+					Codec:     &codecs.Opus{ChannelCount: 2},
 					Samples: []*pmp4.Sample{
 						{
 							Duration:    960,
@@ -2945,6 +2943,133 @@ func TestPresentationUnmarshalOnly(t *testing.T) {
 				}},
 			},
 		},
+		{
+			"co64",
+			[]byte{
+				0x00, 0x00, 0x00, 0x20, 0x66, 0x74, 0x79, 0x70,
+				0x69, 0x73, 0x6f, 0x6d, 0x00, 0x00, 0x00, 0x01,
+				0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32,
+				0x6d, 0x70, 0x34, 0x31, 0x6d, 0x70, 0x34, 0x32,
+				0x00, 0x00, 0x02, 0xd8, 0x6d, 0x6f, 0x6f, 0x76,
+				0x00, 0x00, 0x00, 0x6c, 0x6d, 0x76, 0x68, 0x64,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0xe8,
+				0x00, 0x00, 0x03, 0xe8, 0x00, 0x01, 0x00, 0x00,
+				0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x02, 0x64,
+				0x74, 0x72, 0x61, 0x6b, 0x00, 0x00, 0x00, 0x5c,
+				0x74, 0x6b, 0x68, 0x64, 0x00, 0x00, 0x00, 0x03,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x03, 0xe8, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x40, 0x00, 0x00, 0x00,
+				0x07, 0x80, 0x00, 0x00, 0x04, 0x38, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x24, 0x65, 0x64, 0x74, 0x73,
+				0x00, 0x00, 0x00, 0x1c, 0x65, 0x6c, 0x73, 0x74,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x00, 0x03, 0xe8, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0xdc,
+				0x6d, 0x64, 0x69, 0x61, 0x00, 0x00, 0x00, 0x20,
+				0x6d, 0x64, 0x68, 0x64, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x01, 0x5f, 0x90, 0x00, 0x01, 0x5f, 0x90,
+				0x55, 0xc4, 0x00, 0x00, 0x00, 0x00, 0x00, 0x2d,
+				0x68, 0x64, 0x6c, 0x72, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x76, 0x69, 0x64, 0x65,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x56, 0x69, 0x64, 0x65,
+				0x6f, 0x48, 0x61, 0x6e, 0x64, 0x6c, 0x65, 0x72,
+				0x00, 0x00, 0x00, 0x01, 0x87, 0x6d, 0x69, 0x6e,
+				0x66, 0x00, 0x00, 0x00, 0x14, 0x76, 0x6d, 0x68,
+				0x64, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x24, 0x64, 0x69, 0x6e, 0x66, 0x00, 0x00, 0x00,
+				0x1c, 0x64, 0x72, 0x65, 0x66, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+				0x0c, 0x75, 0x72, 0x6c, 0x20, 0x00, 0x00, 0x00,
+				0x01, 0x00, 0x00, 0x01, 0x47, 0x73, 0x74, 0x62,
+				0x6c, 0x00, 0x00, 0x00, 0xc3, 0x73, 0x74, 0x73,
+				0x64, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x01, 0x00, 0x00, 0x00, 0xb3, 0x68, 0x76, 0x63,
+				0x31, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x07, 0x80, 0x04, 0x38, 0x00, 0x48, 0x00,
+				0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x00, 0x18, 0xff, 0xff, 0x00,
+				0x00, 0x00, 0x5d, 0x68, 0x76, 0x63, 0x43, 0x01,
+				0x01, 0x60, 0x00, 0x00, 0x00, 0x90, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x78, 0xf0, 0x00, 0xfc, 0xfd,
+				0xf8, 0xf8, 0x00, 0x00, 0x0f, 0x03, 0x20, 0x00,
+				0x01, 0x00, 0x04, 0x01, 0x02, 0x03, 0x04, 0x21,
+				0x00, 0x01, 0x00, 0x2a, 0x42, 0x01, 0x01, 0x01,
+				0x60, 0x00, 0x00, 0x03, 0x00, 0x90, 0x00, 0x00,
+				0x03, 0x00, 0x00, 0x03, 0x00, 0x78, 0xa0, 0x03,
+				0xc0, 0x80, 0x10, 0xe5, 0x96, 0x66, 0x69, 0x24,
+				0xca, 0xe0, 0x10, 0x00, 0x00, 0x03, 0x00, 0x10,
+				0x00, 0x00, 0x03, 0x01, 0xe0, 0x80, 0x22, 0x00,
+				0x01, 0x00, 0x01, 0x08, 0x00, 0x00, 0x00, 0x18,
+				0x73, 0x74, 0x74, 0x73, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x01, 0x5f, 0x90, 0x00, 0x00, 0x00, 0x18,
+				0x63, 0x74, 0x74, 0x73, 0x01, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x1c,
+				0x73, 0x74, 0x73, 0x63, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x00, 0x00, 0x18, 0x73, 0x74, 0x73, 0x7a,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+				0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02,
+				0x00, 0x00, 0x00, 0x18, 0x63, 0x6f, 0x36, 0x34,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00,
+				0x00, 0x00, 0x00, 0x0a, 0x6d, 0x64, 0x61, 0x74,
+				0x01, 0x02,
+			},
+			pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
+					ID:        1,
+					TimeScale: 90000,
+					Codec: &codecs.H265{
+						VPS: []byte{0x01, 0x02, 0x03, 0x04},
+						SPS: []byte{
+							0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03,
+							0x00, 0x90, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03,
+							0x00, 0x78, 0xa0, 0x03, 0xc0, 0x80, 0x10, 0xe5,
+							0x96, 0x66, 0x69, 0x24, 0xca, 0xe0, 0x10, 0x00,
+							0x00, 0x03, 0x00, 0x10, 0x00, 0x00, 0x03, 0x01,
+							0xe0, 0x80,
+						},
+						PPS: []byte{0x08},
+					},
+					Samples: []*pmp4.Sample{{
+						Duration:    90000,
+						PayloadSize: 2,
+						GetPayload: func() ([]byte, error) {
+							return []byte{1, 2}, nil
+						},
+					}},
+				}},
+			},
+		},
 	} {
 		t.Run(ca.name, func(t *testing.T) {
 			var p pmp4.Presentation
@@ -2994,10 +3119,7 @@ func TestPresentationUnmarshalSampleBeyondEOF(t *testing.T) {
 	idx := bytes.Index(data, []byte("stsz"))
 	require.NotEqual(t, -1, idx)
 
-	data[idx+8] = 0xFF
-	data[idx+9] = 0xFF
-	data[idx+10] = 0xFF
-	data[idx+11] = 0xFF
+	binary.BigEndian.PutUint32(data[idx+16:], 0xffffffff) // first sample's size
 
 	var p pmp4.Presentation
 	err := p.Unmarshal(bytes.NewReader(data))
@@ -3027,18 +3149,6 @@ func TestPresentationUnmarshalZeroAudioSampleEntryRate(t *testing.T) {
 			&codecs.MPEG1Audio{SampleRate: 48000, ChannelCount: 1},
 			amp4.BoxTypeMp4a(),
 			"invalid MP4A sample rate: 0",
-		},
-		{
-			"AC-3",
-			&codecs.AC3{SampleRate: 48000, ChannelCount: 1},
-			amp4.BoxTypeAC3(),
-			"invalid AC-3 sample rate: 0",
-		},
-		{
-			"E-AC-3",
-			&codecs.EAC3{SampleRate: 48000, ChannelCount: 1},
-			amp4.BoxTypeEC3(),
-			"invalid E-AC-3 sample rate: 0",
 		},
 		{
 			"LPCM",
@@ -3095,10 +3205,216 @@ func TestPresentationUnmarshalZeroAudioSampleEntryRate(t *testing.T) {
 				require.EqualError(t, err, ca.wantErr)
 				return
 			}
+
 			require.NoError(t, err)
 			require.Len(t, decoded.Tracks, 1)
-			require.IsType(t, &codecs.MPEG4Audio{}, decoded.Tracks[0].Codec)
-			require.Equal(t, 96000, decoded.Tracks[0].Codec.(*codecs.MPEG4Audio).Config.SampleRate)
+			require.Equal(t, ca.codec.(*codecs.MPEG4Audio).Config.SampleRate,
+				decoded.Tracks[0].Codec.(*codecs.MPEG4Audio).Config.SampleRate)
+		})
+	}
+}
+
+func TestPresentationUnmarshalAudioCodecParameters(t *testing.T) {
+	clearChannels := func(box amp4.IBox) { box.(*amp4.AudioSampleEntry).ChannelCount = 0 }
+	setFractionalRate := func(box amp4.IBox) { box.(*amp4.AudioSampleEntry).SampleRate = 48000<<16 | 1<<15 }
+	clearDolbySampleEntryFields := func(box amp4.IBox) {
+		entry := box.(*amp4.AudioSampleEntry)
+		entry.ChannelCount = 0
+		entry.SampleSize = 0
+		entry.SampleRate = 0
+	}
+	for _, ca := range []struct {
+		name    string
+		codec   codecs.Codec
+		path    amp4.BoxPath
+		edit    func(amp4.IBox)
+		wantErr string
+	}{
+		{
+			"MPEG-1 Audio channels", &codecs.MPEG1Audio{SampleRate: 48000, ChannelCount: 1},
+			amp4.BoxPath{amp4.BoxTypeMp4a()},
+			clearChannels, "invalid ChannelCount: 0",
+		},
+		{
+			"MPEG-1 Audio fractional rate", &codecs.MPEG1Audio{SampleRate: 48000, ChannelCount: 1},
+			amp4.BoxPath{amp4.BoxTypeMp4a()},
+			setFractionalRate, "invalid SampleRate: 48000.5",
+		},
+		{
+			"AAC channels", &codecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, ChannelConfig: 1,
+			}},
+			amp4.BoxPath{amp4.BoxTypeMp4a()},
+			clearChannels, "invalid ChannelCount: 0",
+		},
+		{
+			"AAC fractional rate", &codecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACLC, SampleRate: 48000, ChannelConfig: 1,
+			}},
+			amp4.BoxPath{amp4.BoxTypeMp4a()},
+			setFractionalRate, "invalid SampleRate: 48000.5",
+		},
+		{
+			"Opus fractional rate", &codecs.Opus{ChannelCount: 1},
+			amp4.BoxPath{amp4.BoxTypeOpus()},
+			setFractionalRate, "invalid Opus sample rate: 48000.5",
+		},
+		{
+			"FLAC fractional rate", &codecs.FLAC{StreamInfo: &flac.StreamInfo{SampleRate: 48000, ChannelCount: 1, BitDepth: 16}},
+			amp4.BoxPath{amp4.StrToBoxType("fLaC")},
+			setFractionalRate, "invalid FLAC sample rate: 48000.5",
+		},
+		{
+			"AC-3 ignores zero sample entry fields",
+			&codecs.AC3{Fscod: 2, Acmod: 7, LfeOn: true, SampleRate: 32000, ChannelCount: 6}, //nolint:staticcheck
+			amp4.BoxPath{amp4.BoxTypeAC3()},
+			clearDolbySampleEntryFields, "",
+		},
+		{
+			"AC-3 ignores mismatched sample entry rate",
+			&codecs.AC3{Fscod: 2, Acmod: 1, SampleRate: 32000, ChannelCount: 1}, //nolint:staticcheck
+			amp4.BoxPath{amp4.BoxTypeAC3()},
+			setFractionalRate, "",
+		},
+		{
+			"E-AC-3 ignores zero sample entry fields",
+			&codecs.EAC3{
+				Fscod: 2, Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
+				SampleRate: 32000, ChannelCount: 8, //nolint:staticcheck
+			},
+			amp4.BoxPath{amp4.BoxTypeEC3()},
+			clearDolbySampleEntryFields, "",
+		},
+		{
+			"E-AC-3 ignores mismatched sample entry rate",
+			&codecs.EAC3{Fscod: 2, Acmod: 1, SampleRate: 32000, ChannelCount: 1}, //nolint:staticcheck
+			amp4.BoxPath{amp4.BoxTypeEC3()},
+			setFractionalRate, "",
+		},
+		{
+			"LPCM fractional rate", &codecs.LPCM{SampleRate: 48000, ChannelCount: 1, BitDepth: 16},
+			amp4.BoxPath{amp4.BoxTypeIpcm()},
+			setFractionalRate, "invalid LPCM sample rate: 48000.5",
+		},
+		{
+			"LPCM channels", &codecs.LPCM{SampleRate: 48000, ChannelCount: 1, BitDepth: 16},
+			amp4.BoxPath{amp4.BoxTypeIpcm()},
+			clearChannels, "invalid LPCM channel count: 0",
+		},
+		{
+			"LPCM bit depth", &codecs.LPCM{SampleRate: 48000, ChannelCount: 1, BitDepth: 16},
+			amp4.BoxPath{amp4.BoxTypeIpcm(), amp4.BoxTypePcmC()},
+			func(box amp4.IBox) { box.(*amp4.PcmC).PCMSampleSize = 0 }, "unsupported LPCM bit depth: 0",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			p := pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
+					ID:        1,
+					TimeScale: 48000,
+					Codec:     ca.codec,
+					Samples: []*pmp4.Sample{{
+						Duration:    1,
+						PayloadSize: 2,
+						GetPayload: func() ([]byte, error) {
+							return []byte{0, 0}, nil
+						},
+					}},
+				}},
+			}
+			var buf bytes.Buffer
+			require.NoError(t, p.Marshal(&buf))
+
+			path := amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(),
+			}
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, append(path, ca.path...))
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			box := boxes[0]
+			ca.edit(box.Payload)
+
+			var payload bytes.Buffer
+			_, err = amp4.Marshal(&payload, box.Payload, box.Info.Context)
+			require.NoError(t, err)
+			copy(buf.Bytes()[box.Info.Offset+box.Info.HeaderSize:], payload.Bytes())
+
+			var decoded pmp4.Presentation
+			err = decoded.Unmarshal(bytes.NewReader(buf.Bytes()))
+			if ca.wantErr != "" {
+				require.EqualError(t, err, ca.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, decoded.Tracks, 1)
+			require.Equal(t, ca.codec, decoded.Tracks[0].Codec)
+		})
+	}
+}
+
+func TestPresentationUnmarshalDolbySampleEntryFields(t *testing.T) {
+	clearDolbySampleEntryFields := func(entry *amp4.AudioSampleEntry) {
+		entry.ChannelCount = 0
+		entry.SampleSize = 0
+		entry.SampleRate = 0
+	}
+	for _, ca := range []struct {
+		name  string
+		codec codecs.Codec
+		path  amp4.BoxPath
+	}{
+		{
+			"AC-3 ignores zero sample entry fields",
+			&codecs.AC3{Fscod: 2, Acmod: 7, LfeOn: true, SampleRate: 32000, ChannelCount: 6}, //nolint:staticcheck
+			amp4.BoxPath{amp4.BoxTypeAC3()},
+		},
+		{
+			"E-AC-3 ignores zero sample entry fields",
+			&codecs.EAC3{
+				Fscod: 2, Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
+				SampleRate: 32000, ChannelCount: 8, //nolint:staticcheck
+			},
+			amp4.BoxPath{amp4.BoxTypeEC3()},
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			p := pmp4.Presentation{
+				Tracks: []*pmp4.Track{{
+					ID:        1,
+					TimeScale: 48000,
+					Codec:     ca.codec,
+					Samples: []*pmp4.Sample{{
+						Duration:    1,
+						PayloadSize: 2,
+						GetPayload: func() ([]byte, error) {
+							return []byte{0, 0}, nil
+						},
+					}},
+				}},
+			}
+			var buf bytes.Buffer
+			require.NoError(t, p.Marshal(&buf))
+
+			path := amp4.BoxPath{
+				amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+				amp4.BoxTypeStbl(), amp4.BoxTypeStsd(),
+			}
+			boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, append(path, ca.path...))
+			require.NoError(t, err)
+			require.Len(t, boxes, 1)
+			box := boxes[0]
+			clearDolbySampleEntryFields(box.Payload.(*amp4.AudioSampleEntry))
+
+			var payload bytes.Buffer
+			_, err = amp4.Marshal(&payload, box.Payload, box.Info.Context)
+			require.NoError(t, err)
+			copy(buf.Bytes()[box.Info.Offset+box.Info.HeaderSize:], payload.Bytes())
+
+			var decoded pmp4.Presentation
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Len(t, decoded.Tracks, 1)
+			require.Equal(t, ca.codec, decoded.Tracks[0].Codec)
 		})
 	}
 }
@@ -3146,25 +3462,6 @@ func newSingleSampleTrack(id int) *pmp4.Track {
 	}
 }
 
-func claimSampleCount(enc []byte, from int, count uint32) int {
-	countBytes := binary.BigEndian.AppendUint32(nil, count)
-
-	pos := from + bytes.Index(enc[from:], []byte("stts"))
-	copy(enc[pos+12:], countBytes)
-
-	pos = from + bytes.Index(enc[from:], []byte("ctts"))
-	copy(enc[pos+12:], countBytes)
-
-	pos = from + bytes.Index(enc[from:], []byte("stsc"))
-	copy(enc[pos+16:], countBytes)
-
-	pos = from + bytes.Index(enc[from:], []byte("stsz"))
-	copy(enc[pos+8:], []byte{0, 0, 0, 2})
-	copy(enc[pos+12:], countBytes)
-
-	return pos + 4
-}
-
 func TestPresentationUnmarshalTooManyTracks(t *testing.T) {
 	var p pmp4.Presentation
 	for i := range 65 {
@@ -3192,12 +3489,203 @@ func TestPresentationUnmarshalTooManySamplesAcrossTracks(t *testing.T) {
 
 	const maxSamples = 30 * 60 * 60 * 48
 
-	next := claimSampleCount(enc, 0, 1)
-	claimSampleCount(enc, next, maxSamples)
+	first := bytes.Index(enc, []byte("stts"))
+	require.NotEqual(t, -1, first)
+	rest := enc[first+4:]
+	second := bytes.Index(rest, []byte("stts"))
+	require.NotEqual(t, -1, second)
+	binary.BigEndian.PutUint32(rest[second+12:], maxSamples) // first run's sample count
 
 	var dec pmp4.Presentation
 	err = dec.Unmarshal(bytes.NewReader(enc))
 	require.EqualError(t, err, "max samples reached")
+}
+
+func TestPresentationUnmarshalInvalidSampleTable(t *testing.T) {
+	for _, ca := range []struct {
+		boxType   string
+		entrySize uint32
+	}{
+		{"stts", 8},
+		{"stss", 4},
+		{"ctts", 8},
+		{"stsc", 12},
+		{"stsz", 4},
+		{"stco", 4},
+		{"co64", 8},
+	} {
+		t.Run(ca.boxType, func(t *testing.T) {
+			enc := casesPresentation[0].enc
+			maxEntries := uint32(len(casesPresentation[0].dec.Tracks[0].Samples))
+			switch ca.boxType {
+			case "stts":
+				maxEntries = 30 * 60 * 60 * 48
+			case "co64":
+				var media []byte
+				enc, media = co64Fixture(t, 0, 1)
+				enc = append(enc, media...)
+				maxEntries = 1
+			}
+
+			typePos := bytes.Index(enc, []byte(ca.boxType))
+			require.GreaterOrEqual(t, typePos, 4)
+			boxPos := typePos - 4
+			entriesPos := typePos + 12
+			if ca.boxType == "stsz" {
+				entriesPos += 4 // default sample size field
+			}
+			prefixSize := uint32(entriesPos - boxPos)
+			oldSize := binary.BigEndian.Uint32(enc[boxPos:])
+			require.Greater(t, oldSize, prefixSize)
+
+			t.Run("too many entries", func(t *testing.T) {
+				data := bytes.Clone(enc[:entriesPos])
+				count := maxEntries + 1
+				newSize := prefixSize + count*ca.entrySize
+				require.Greater(t, newSize, oldSize)
+				delta := newSize - oldSize
+				binary.BigEndian.PutUint32(data[boxPos:], newSize)
+				binary.BigEndian.PutUint32(data[entriesPos-4:], count)
+				for _, typ := range []string{"moov", "trak", "mdia", "minf", "stbl"} {
+					pos := bytes.Index(data[:boxPos], []byte(typ)) - 4
+					require.GreaterOrEqual(t, pos, 0)
+					binary.BigEndian.PutUint32(data[pos:], binary.BigEndian.Uint32(data[pos:])+delta)
+				}
+
+				// Report a file large enough for the table, but don't provide the entries.
+				r := io.NewSectionReader(bytes.NewReader(data), 0, int64(len(enc))+int64(delta))
+				var p pmp4.Presentation
+				require.EqualError(t, p.Unmarshal(r), "invalid "+ca.boxType)
+			})
+
+			t.Run("wrong payload size", func(t *testing.T) {
+				data := bytes.Clone(enc[:entriesPos])
+				binary.BigEndian.PutUint32(data[boxPos:], prefixSize)
+				r := io.NewSectionReader(bytes.NewReader(data), 0, int64(len(enc)))
+				var p pmp4.Presentation
+				require.EqualError(t, p.Unmarshal(r), "invalid "+ca.boxType)
+			})
+		})
+	}
+}
+
+func TestPresentationUnmarshalDuplicateStsc(t *testing.T) {
+	enc := bytes.Clone(casesPresentation[0].enc)
+
+	// Replace the optional ctts box with an empty stsc and padding. This leaves
+	// the original stsc and the media offsets intact.
+	pos := bytes.Index(enc, []byte("ctts"))
+	require.GreaterOrEqual(t, pos, 4)
+	box := enc[pos-4:]
+	size := binary.BigEndian.Uint32(box)
+	require.GreaterOrEqual(t, size, uint32(24))
+	binary.BigEndian.PutUint32(box, 16)
+	copy(box[4:8], "stsc")
+	clear(box[8:16])
+	binary.BigEndian.PutUint32(box[16:], size-16)
+	copy(box[20:24], "free")
+
+	var p pmp4.Presentation
+	require.EqualError(t, p.Unmarshal(bytes.NewReader(enc)), "unexpected box 'stsc'")
+}
+
+func TestPresentationUnmarshalInvalidStss(t *testing.T) {
+	for _, ca := range []struct {
+		name   string
+		number []byte
+	}{
+		{"zero", []byte{0x00, 0x00, 0x00, 0x00}},
+		{"out of range", []byte{0x00, 0x00, 0x00, 0x04}},
+		{"max", []byte{0xff, 0xff, 0xff, 0xff}},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			enc := append([]byte(nil), casesPresentation[0].enc...)
+
+			pos := bytes.Index(enc, []byte("stss"))
+			require.NotEqual(t, -1, pos)
+			copy(enc[pos+12:], ca.number)
+
+			var p pmp4.Presentation
+			err := p.Unmarshal(bytes.NewReader(enc))
+			require.EqualError(t, err, "invalid stss")
+		})
+	}
+}
+
+// Replace the single-chunk stco table of a generated MP4 with co64.
+// The test controls the media location rather than needing a camera fixture.
+func co64Fixture(t *testing.T, offset uint64, count uint32) (header, media []byte) {
+	t.Helper()
+	p := pmp4.Presentation{Tracks: []*pmp4.Track{newSingleSampleTrack(1)}}
+	var buf bytes.Buffer
+	require.NoError(t, p.Marshal(&buf))
+	data := buf.Bytes()
+	at := bytes.Index(data, []byte("stco")) - 4
+	require.GreaterOrEqual(t, at, 0)
+	size := int(binary.BigEndian.Uint32(data[at:]))
+	require.Equal(t, 20, size)
+	mdat := bytes.Index(data, []byte("mdat")) - 4
+	require.Greater(t, mdat, at)
+	header = append([]byte(nil), data[:at]...)
+	box := binary.BigEndian.AppendUint32(nil, 24)
+	box = append(box, []byte("co64")...)
+	box = binary.BigEndian.AppendUint32(box, 0) // version and flags
+	box = binary.BigEndian.AppendUint32(box, count)
+	box = binary.BigEndian.AppendUint64(box, offset)
+	header = append(header, box...)
+	header = append(header, data[at+size:mdat]...)
+	for _, typ := range []string{"moov", "trak", "mdia", "minf", "stbl"} {
+		i := bytes.Index(header, []byte(typ)) - 4
+		require.GreaterOrEqual(t, i, 0)
+		binary.BigEndian.PutUint32(header[i:], binary.BigEndian.Uint32(header[i:])+4)
+	}
+	return header, data[mdat:]
+}
+
+func TestPresentationUnmarshalCo64LargeOffset(t *testing.T) {
+	const mediaAt = int64(1<<32 + 64)
+	header, media := co64Fixture(t, uint64(mediaAt+8), 1)
+	f, err := os.CreateTemp(t.TempDir(), "co64-*.mp4")
+	require.NoError(t, err)
+	defer f.Close()
+	_, err = f.Write(header)
+	require.NoError(t, err)
+	// A large free box makes the sparse gap a valid MP4 box.
+	free := binary.BigEndian.AppendUint32(nil, 1)
+	free = append(free, []byte("free")...)
+	free = binary.BigEndian.AppendUint64(free, uint64(mediaAt-int64(len(header))))
+	_, err = f.Write(free)
+	require.NoError(t, err)
+	_, err = f.Seek(mediaAt, io.SeekStart)
+	require.NoError(t, err)
+	_, err = f.Write(media)
+	require.NoError(t, err)
+	_, err = f.Seek(0, io.SeekStart)
+	require.NoError(t, err)
+	var p pmp4.Presentation
+	require.NoError(t, p.Unmarshal(f))
+	payload, err := p.Tracks[0].Samples[0].GetPayload()
+	require.NoError(t, err)
+	require.Equal(t, []byte{1, 2}, payload)
+}
+
+func TestPresentationUnmarshalCo64Invalid(t *testing.T) {
+	for _, ca := range []struct {
+		name   string
+		offset uint64
+		count  uint32
+		want   string
+	}{
+		{"wrong count", 0, 0, "invalid co64"},
+		{"beyond EOF", 1 << 32, 1, "invalid sample size"},
+		{"overflow", ^uint64(0), 1, "invalid sample size"},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			header, media := co64Fixture(t, ca.offset, ca.count)
+			var p pmp4.Presentation
+			require.ErrorContains(t, p.Unmarshal(bytes.NewReader(append(header, media...))), ca.want)
+		})
+	}
 }
 
 func FuzzPresentationUnmarshal(f *testing.F) {
@@ -3234,27 +3722,4 @@ func FuzzPresentationUnmarshal(f *testing.F) {
 		err = p.Marshal(&buf)
 		require.NoError(t, err)
 	})
-}
-
-func TestPresentationUnmarshalInvalidStss(t *testing.T) {
-	for _, ca := range []struct {
-		name   string
-		number []byte
-	}{
-		{"zero", []byte{0x00, 0x00, 0x00, 0x00}},
-		{"out of range", []byte{0x00, 0x00, 0x00, 0x04}},
-		{"max", []byte{0xff, 0xff, 0xff, 0xff}},
-	} {
-		t.Run(ca.name, func(t *testing.T) {
-			enc := append([]byte(nil), casesPresentation[0].enc...)
-
-			pos := bytes.Index(enc, []byte("stss"))
-			require.NotEqual(t, -1, pos)
-			copy(enc[pos+12:], ca.number)
-
-			var p pmp4.Presentation
-			err := p.Unmarshal(bytes.NewReader(enc))
-			require.EqualError(t, err, "invalid stss")
-		})
-	}
 }
