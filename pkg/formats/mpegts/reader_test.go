@@ -6,11 +6,13 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"testing"
 
 	"github.com/asticode/go-astits"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h264"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/h265"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mpegts"
@@ -3763,4 +3765,242 @@ func TestReaderMPEG4AudioLATMMissingConfig(t *testing.T) {
 	r := &mpegts.Reader{R: &buf}
 	err = r.Initialize()
 	require.ErrorIs(t, err, io.EOF)
+}
+
+func TestReaderH264AcrossPES(t *testing.T) {
+	idr := append([]byte{0x65}, bytes.Repeat([]byte{0xaa, 0xbb, 0xcc}, 600)...)
+	slice1 := append([]byte{0x41}, bytes.Repeat([]byte{0x11, 0x22}, 500)...)
+	slice2 := []byte{0x41, 0x33, 0x44, 0x55}
+
+	marshalAU := func(au [][]byte) []byte {
+		withAUD := append([][]byte{{byte(h264.NALUTypeAccessUnitDelimiter), 0xf0}}, au...)
+		enc, err := h264.AnnexB(withAUD).Marshal()
+		require.NoError(t, err)
+		return enc
+	}
+
+	au0 := [][]byte{testH264SPS, {0x68, 0xce, 0x3c, 0x80}, idr}
+	au1 := [][]byte{slice1}
+	au2 := [][]byte{slice2}
+
+	raw0 := marshalAU(au0)
+	raw1 := marshalAU(au1)
+	raw2 := marshalAU(au2)
+
+	t.Run("mid-pes start and orphan leading tail", func(t *testing.T) {
+		split0 := len(raw0) - 700
+		split1 := len(raw1) - 350
+
+		pess := []struct {
+			pts  int64
+			dts  int64
+			data []byte
+		}{
+			{
+				90000,
+				87000,
+				slices.Concat([]byte{0xde, 0xad, 0xbe, 0xef}, raw0[:split0]),
+			},
+			{
+				93000,
+				90000,
+				slices.Concat(raw0[split0:], raw1[:split1]),
+			},
+			{
+				96000,
+				93000,
+				slices.Concat(raw1[split1:], raw2),
+			},
+		}
+
+		var buf bytes.Buffer
+		mux := astits.NewMuxer(context.Background(), &buf)
+		require.NoError(t, mux.AddElementaryStream(astits.PMTElementaryStream{
+			ElementaryPID: 256,
+			StreamType:    astits.StreamTypeH264Video,
+		}))
+		mux.SetPCRPID(256)
+
+		for _, pes := range pess {
+			_, err := mux.WriteData(&astits.MuxerData{
+				PID: 256,
+				PES: &astits.PESData{
+					Header: &astits.PESHeader{
+						OptionalHeader: &astits.PESOptionalHeader{
+							MarkerBits:      2,
+							PTSDTSIndicator: astits.PTSDTSIndicatorBothPresent,
+							PTS:             &astits.ClockReference{Base: pes.pts},
+							DTS:             &astits.ClockReference{Base: pes.dts},
+						},
+						StreamID: 224,
+					},
+					Data: pes.data,
+				},
+			})
+			require.NoError(t, err)
+		}
+
+		r := &mpegts.Reader{R: bytes.NewReader(buf.Bytes())}
+		require.NoError(t, r.Initialize())
+
+		r.OnDecodeError(func(err error) {
+			t.Errorf("unexpected decode error: %v", err)
+		})
+
+		var recv []sample
+		r.OnDataH264(r.Tracks()[0], func(pts int64, dts int64, au [][]byte) error {
+			recv = append(recv, sample{pts: pts, dts: dts, data: au})
+			return nil
+		})
+
+		for {
+			err := r.Read()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			require.NoError(t, err)
+		}
+
+		require.Equal(t, []sample{
+			{pts: 90000, dts: 87000, data: au0},
+			{pts: 93000, dts: 90000, data: au1},
+			{pts: 96000, dts: 93000, data: au2},
+		}, recv)
+	})
+
+	t.Run("split start code across pes boundary", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			tail0 []byte
+			head1 []byte
+		}{
+			{"4b_1_3", []byte{0x00}, []byte{0x00, 0x00, 0x01}},
+			{"4b_2_2", []byte{0x00, 0x00}, []byte{0x00, 0x01}},
+			{"4b_3_1", []byte{0x00, 0x00, 0x00}, []byte{0x01}},
+			{"3b_1_2", []byte{0x00}, []byte{0x00, 0x01}},
+			{"3b_2_1", []byte{0x00, 0x00}, []byte{0x01}},
+			{"3b_3_0", []byte{0x00, 0x00, 0x01}, nil},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				nalu0 := []byte{0x65, 0x10, 0x20, 0x30}
+				nalu1 := []byte{0x41, 0x40, 0x50, 0x60}
+
+				pes0 := slices.Concat([]byte{0x00, 0x00, 0x00, 0x01}, nalu0, tc.tail0)
+				pes1 := slices.Concat(tc.head1, nalu1)
+
+				var buf bytes.Buffer
+				mux := astits.NewMuxer(context.Background(), &buf)
+				require.NoError(t, mux.AddElementaryStream(astits.PMTElementaryStream{
+					ElementaryPID: 256,
+					StreamType:    astits.StreamTypeH264Video,
+				}))
+				mux.SetPCRPID(256)
+
+				for idx, payload := range [][]byte{pes0, pes1} {
+					_, err := mux.WriteData(&astits.MuxerData{
+						PID: 256,
+						PES: &astits.PESData{
+							Header: &astits.PESHeader{
+								OptionalHeader: &astits.PESOptionalHeader{
+									MarkerBits:      2,
+									PTSDTSIndicator: astits.PTSDTSIndicatorOnlyPTS,
+									PTS:             &astits.ClockReference{Base: int64(90000 + idx*3000)},
+								},
+								StreamID: 224,
+							},
+							Data: payload,
+						},
+					})
+					require.NoError(t, err)
+				}
+
+				r := &mpegts.Reader{R: bytes.NewReader(buf.Bytes())}
+				require.NoError(t, r.Initialize())
+				r.OnDecodeError(func(err error) {
+					t.Errorf("unexpected decode error: %v", err)
+				})
+
+				var recv []sample
+				r.OnDataH264(r.Tracks()[0], func(pts int64, dts int64, au [][]byte) error {
+					recv = append(recv, sample{pts: pts, dts: dts, data: au})
+					return nil
+				})
+
+				for {
+					err := r.Read()
+					if errors.Is(err, io.EOF) {
+						break
+					}
+					require.NoError(t, err)
+				}
+
+				require.Equal(t, []sample{
+					{pts: 90000, dts: 90000, data: [][]byte{nalu0}},
+					{pts: 93000, dts: 93000, data: [][]byte{nalu1}},
+				}, recv)
+			})
+		}
+	})
+
+	t.Run("single au spanning three pes packets", func(t *testing.T) {
+		pess := []struct {
+			pts  int64
+			data []byte
+		}{
+			{90000, raw0[:200]},
+			{90000, raw0[200:900]},
+			{93000, slices.Concat(raw0[900:], raw2)},
+		}
+
+		var buf bytes.Buffer
+		mux := astits.NewMuxer(context.Background(), &buf)
+		require.NoError(t, mux.AddElementaryStream(astits.PMTElementaryStream{
+			ElementaryPID: 256,
+			StreamType:    astits.StreamTypeH264Video,
+		}))
+		mux.SetPCRPID(256)
+
+		for _, pes := range pess {
+			_, err := mux.WriteData(&astits.MuxerData{
+				PID: 256,
+				PES: &astits.PESData{
+					Header: &astits.PESHeader{
+						OptionalHeader: &astits.PESOptionalHeader{
+							MarkerBits:      2,
+							PTSDTSIndicator: astits.PTSDTSIndicatorOnlyPTS,
+							PTS:             &astits.ClockReference{Base: pes.pts},
+						},
+						StreamID: 224,
+					},
+					Data: pes.data,
+				},
+			})
+			require.NoError(t, err)
+		}
+
+		r := &mpegts.Reader{R: bytes.NewReader(buf.Bytes())}
+		require.NoError(t, r.Initialize())
+		r.OnDecodeError(func(err error) {
+			t.Errorf("unexpected decode error: %v", err)
+		})
+
+		var recv []sample
+		r.OnDataH264(r.Tracks()[0], func(pts int64, dts int64, au [][]byte) error {
+			recv = append(recv, sample{pts: pts, dts: dts, data: au})
+			return nil
+		})
+
+		for {
+			err := r.Read()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			require.NoError(t, err)
+		}
+
+		require.Equal(t, []sample{
+			{pts: 90000, dts: 90000, data: au0},
+			{pts: 93000, dts: 93000, data: au2},
+		}, recv)
+	})
 }
