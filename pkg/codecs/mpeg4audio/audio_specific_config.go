@@ -45,12 +45,16 @@ type AudioSpecificConfig struct {
 	DependsOnCoreCoder bool
 
 	CoreCoderDelay uint16
+
+	// Encoded PCE, used to preserve the channel layout when ChannelConfig is 0.
+	programConfig     string
+	programConfigBits int
 }
 
 // Unmarshal decodes a AudioSpecificConfig.
 func (c *AudioSpecificConfig) Unmarshal(buf []byte) error {
 	pos := 0
-	err := c.unmarshalBits(buf, &pos)
+	err := c.unmarshalBitsWithPCE(buf, &pos, true)
 	if err != nil {
 		return err
 	}
@@ -67,6 +71,11 @@ func (c *AudioSpecificConfig) UnmarshalFromPos(buf []byte, pos *int) error {
 
 // unmarshalBits decodes a AudioSpecificConfig.
 func (c *AudioSpecificConfig) unmarshalBits(buf []byte, pos *int) error {
+	return c.unmarshalBitsWithPCE(buf, pos, false)
+}
+
+func (c *AudioSpecificConfig) unmarshalBitsWithPCE(buf []byte, pos *int, parsePCE bool) error {
+	configStart := *pos
 	tmp, err := bits.ReadBits(buf, pos, 5)
 	if err != nil {
 		return err
@@ -198,6 +207,20 @@ func (c *AudioSpecificConfig) unmarshalBits(buf []byte, pos *int) error {
 		return fmt.Errorf("extensionFlag is unsupported")
 	}
 
+	c.programConfig = ""
+	c.programConfigBits = 0
+	if c.ChannelConfig == 0 {
+		pceStart := *pos
+		var pceErr error
+		c.programConfig, pceErr = readConfigPCE(buf, pos, configStart)
+		if pceErr != nil && parsePCE {
+			return pceErr
+		}
+		// For embedded configs (LATM), retain compatibility with existing streams
+		// that omit the PCE when channel configuration is 0.
+		c.programConfigBits = *pos - pceStart
+	}
+
 	return nil
 }
 
@@ -224,6 +247,8 @@ func (c AudioSpecificConfig) marshalSizeBits() int {
 	if c.DependsOnCoreCoder {
 		n += 14
 	}
+
+	n += c.programConfigBits
 
 	return n
 }
@@ -328,6 +353,18 @@ func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
 	}
 
 	*pos++ // extensionFlag
+
+	if c.programConfigBits > 0 {
+		if c.ChannelConfig != 0 {
+			return fmt.Errorf("program config element requires channel configuration 0")
+		}
+		data := []byte(c.programConfig)
+		from := 0
+		for from < c.programConfigBits {
+			n := min(8, c.programConfigBits-from)
+			bits.WriteBitsUnsafe(buf, pos, bits.ReadBitsUnsafe(data, &from, n), n)
+		}
+	}
 
 	return nil
 }
