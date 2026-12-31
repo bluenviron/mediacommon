@@ -101,6 +101,37 @@ var casesFrameHeader = []struct {
 		576,
 		1152,
 	},
+	{
+		"mpeg-2 layer 3 22.05khz",
+		[]byte{
+			0xff, 0xf3, 0x80, 0xc4, 0x00,
+		},
+		mpeg1audio.FrameHeader{
+			MPEG2:       true,
+			Layer:       3,
+			Bitrate:     64000,
+			SampleRate:  22050,
+			ChannelMode: mpeg1audio.ChannelModeMono,
+		},
+		208,
+		576,
+	},
+	{
+		"mpeg-2.5 layer 3 11.025khz",
+		[]byte{
+			0xff, 0xe3, 0x42, 0xc4, 0x00,
+		},
+		mpeg1audio.FrameHeader{
+			MPEG2:       true,
+			Layer:       3,
+			Bitrate:     32000,
+			SampleRate:  11025,
+			Padding:     true,
+			ChannelMode: mpeg1audio.ChannelModeMono,
+		},
+		209,
+		576,
+	},
 }
 
 func TestFrameHeaderUnmarshal(t *testing.T) {

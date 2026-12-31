@@ -100,6 +100,12 @@ var sampleRates = [][]int{
 		24000,
 		16000,
 	},
+	// MPEG-2.5
+	{
+		11025,
+		12000,
+		8000,
+	},
 }
 
 var samplesPerFrame = [][]int{
@@ -131,7 +137,7 @@ const (
 // FrameHeader is the header of a MPEG-1/2 audio frame.
 // Specification: ISO 11172-3, 2.4.1.3
 type FrameHeader struct {
-	MPEG2       bool
+	MPEG2       bool // MPEG-2 or MPEG-2.5
 	Layer       uint8
 	Bitrate     int
 	SampleRate  int
@@ -145,18 +151,25 @@ func (h *FrameHeader) Unmarshal(buf []byte) error {
 		return fmt.Errorf("not enough bytes")
 	}
 
-	syncWord := binary.BigEndian.Uint16(buf) >> 4
-	if syncWord != 0x0FFF {
+	syncWord := binary.BigEndian.Uint16(buf) >> 5
+	if syncWord != 0x07FF {
 		return fmt.Errorf("sync word not found: %x", syncWord)
 	}
 
-	h.MPEG2 = ((buf[1] >> 3) & 0x01) == 0
-
-	var mpegIndex int
-	if h.MPEG2 {
+	var mpegIndex, sampleRatesIndex int
+	switch (buf[1] >> 3) & 0b11 {
+	case 0b11: // MPEG-1
+		h.MPEG2 = false
+	case 0b10: // MPEG-2
+		h.MPEG2 = true
 		mpegIndex = 1
-	} else {
-		mpegIndex = 0
+		sampleRatesIndex = 1
+	case 0b00: // MPEG-2.5
+		h.MPEG2 = true
+		mpegIndex = 1
+		sampleRatesIndex = 2
+	default:
+		return fmt.Errorf("invalid MPEG version")
 	}
 
 	h.Layer = 4 - ((buf[1] >> 1) & 0b11)
@@ -174,7 +187,7 @@ func (h *FrameHeader) Unmarshal(buf []byte) error {
 	if sampleRateIndex >= 3 {
 		return fmt.Errorf("invalid sample rate")
 	}
-	h.SampleRate = sampleRates[mpegIndex][sampleRateIndex]
+	h.SampleRate = sampleRates[sampleRatesIndex][sampleRateIndex]
 
 	h.Padding = ((buf[2] >> 1) & 0b1) != 0
 	h.ChannelMode = ChannelMode(buf[3] >> 6)
@@ -184,10 +197,11 @@ func (h *FrameHeader) Unmarshal(buf []byte) error {
 
 // FrameLen returns the length of the frame associated with the header.
 func (h FrameHeader) FrameLen() int {
+	l := h.SampleCount() / 8 * h.Bitrate / h.SampleRate
 	if h.Padding {
-		return (144 * h.Bitrate / h.SampleRate) + 1
+		l++
 	}
-	return (144 * h.Bitrate / h.SampleRate)
+	return l
 }
 
 // SampleCount returns the number of samples contained into the frame.
