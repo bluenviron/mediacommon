@@ -555,3 +555,13 @@ func (h SequenceHeader) Width() int {
 func (h SequenceHeader) Height() int {
 	return int(h.MaxFrameHeightMinus1 + 1)
 }
+
+// FPS returns the frames per second of the video.
+func (h SequenceHeader) FPS() float64 {
+	t := h.TimingInfo
+	if t == nil || !t.EqualPictureInterval || t.NumUnitsInDisplayTick == 0 {
+		return 0
+	}
+
+	return float64(t.TimeScale) / (float64(t.NumUnitsInDisplayTick) * (float64(t.NumTicksPerPictureMinus1) + 1))
+}
