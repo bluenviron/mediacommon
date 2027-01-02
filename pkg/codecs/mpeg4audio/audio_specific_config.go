@@ -74,7 +74,7 @@ func (c *AudioSpecificConfig) unmarshalBits(buf []byte, pos *int) error {
 	c.Type = ObjectType(tmp)
 
 	switch c.Type {
-	case ObjectTypeAACLC, ObjectTypeSBR, ObjectTypePS:
+	case ObjectTypeAACMain, ObjectTypeAACLC, ObjectTypeSBR, ObjectTypePS:
 	default:
 		return fmt.Errorf("unsupported object type: %d", c.Type)
 	}
@@ -253,7 +253,10 @@ func (c AudioSpecificConfig) Marshal() ([]byte, error) {
 }
 
 func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
-	if c.Type != ObjectTypeAACLC {
+	hasExtension := c.ExtensionType != 0
+
+	// ADTS streams can also contain AAC SSR (3) and LTP (4).
+	if c.Type != ObjectTypeAACLC && (c.Type < ObjectTypeAACMain || c.Type > 4 || hasExtension) {
 		return fmt.Errorf("unsupported object type: %d", c.Type)
 	}
 
@@ -278,7 +281,6 @@ func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
 		return fmt.Errorf("unsupported channel configuration (%d)", c.ChannelConfig)
 	}
 
-	hasExtension := c.ExtensionType != 0
 	if hasExtension {
 		if c.ExtensionType != ObjectTypeSBR && c.ExtensionType != ObjectTypePS {
 			return fmt.Errorf("unsupported extension object type: %d", c.ExtensionType)

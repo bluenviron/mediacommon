@@ -1,6 +1,7 @@
 package mpeg4audio_test
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -95,6 +96,16 @@ var audioSpecificConfigCases = []struct {
 			Type:          mpeg4audio.ObjectTypeAACLC,
 			SampleRate:    48000,
 			ChannelConfig: 0,
+		},
+	},
+	{
+		"aac-main 44.1khz stereo",
+		[]byte{0x0a, 0x10},
+		mpeg4audio.AudioSpecificConfig{
+			Type:          mpeg4audio.ObjectTypeAACMain,
+			SampleRate:    44100,
+			ChannelConfig: 2,
+			ChannelCount:  2,
 		},
 	},
 	{
@@ -235,6 +246,18 @@ func TestAudioSpecificConfigMarshalChannelConfigPrecedence(t *testing.T) {
 	require.Equal(t, []byte{0x11, 0x90}, enc)
 }
 
+func TestAudioSpecificConfigMarshalADTSTypes(t *testing.T) {
+	for _, typ := range []mpeg4audio.ObjectType{3, 4} {
+		conf := mpeg4audio.AudioSpecificConfig{Type: typ, SampleRate: 48000, ChannelConfig: 2}
+		enc, err := conf.Marshal()
+		require.NoError(t, err)
+		require.Equal(t, []byte{byte(typ)<<3 | 1, 0x90}, enc)
+
+		err = conf.Unmarshal(enc)
+		require.EqualError(t, err, fmt.Sprintf("unsupported object type: %d", typ))
+	}
+}
+
 func TestAudioSpecificConfigMarshalErrors(t *testing.T) {
 	for _, ca := range []struct {
 		name    string
@@ -245,6 +268,14 @@ func TestAudioSpecificConfigMarshalErrors(t *testing.T) {
 			"object type overflow",
 			mpeg4audio.AudioSpecificConfig{Type: 34, SampleRate: 48000},
 			"unsupported object type: 34",
+		},
+		{
+			"aac-main with extension",
+			mpeg4audio.AudioSpecificConfig{
+				Type: mpeg4audio.ObjectTypeAACMain, SampleRate: 24000,
+				ExtensionType: mpeg4audio.ObjectTypeSBR, ExtensionSampleRate: 48000,
+			},
+			"unsupported object type: 1",
 		},
 		{
 			"zero sample rate",
