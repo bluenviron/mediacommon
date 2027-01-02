@@ -159,11 +159,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 		return err
 	}
 
-	// go-mp4 reads boxes one byte at a time: buffer the reads of the box structure.
-	// Sample payloads are read from r directly.
-	br := &bufferedReadSeeker{r: r, buf: make([]byte, 64*1024)}
-
-	_, err = amp4.ReadBoxStructure(br, func(h *amp4.ReadHandle) (any, error) {
+	_, err = amp4.ReadBoxStructure(r, func(h *amp4.ReadHandle) (any, error) {
 		if state == readingCodec {
 			ret, err2 := codecBoxesReader.Read(h)
 			if err2 != nil {
@@ -304,7 +300,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, err2 := safeReadSampleTablePayload(h, br, 8, 0, maxSamples)
+			box, err2 := safeReadSampleTablePayload(h, r, 8, 0, maxSamples)
 			if err2 != nil {
 				return nil, err2
 			}
@@ -348,7 +344,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, err2 := safeReadSampleTablePayload(h, br, 4, 0, len(curTrack.Samples))
+			box, err2 := safeReadSampleTablePayload(h, r, 4, 0, len(curTrack.Samples))
 			if err2 != nil {
 				return nil, err2
 			}
@@ -370,7 +366,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, err2 := safeReadSampleTablePayload(h, br, 8, 0, len(curTrack.Samples))
+			box, err2 := safeReadSampleTablePayload(h, r, 8, 0, len(curTrack.Samples))
 			if err2 != nil {
 				return nil, err2
 			}
@@ -394,7 +390,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
 
-			box, err2 := safeReadSampleTablePayload(h, br, 12, 0, len(curTrack.Samples))
+			box, err2 := safeReadSampleTablePayload(h, r, 12, 0, len(curTrack.Samples))
 			if err2 != nil {
 				return nil, err2
 			}
@@ -446,7 +442,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 
 			sampleCount := len(curTrack.Samples)
 
-			box, err2 := safeReadSampleTablePayload(h, br, 4, sampleCount, sampleCount)
+			box, err2 := safeReadSampleTablePayload(h, r, 4, sampleCount, sampleCount)
 			if err2 != nil {
 				return nil, err2
 			}
@@ -478,7 +474,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 			}
 			chunkCount := len(curChunks)
 
-			box, err2 := safeReadSampleTablePayload(h, br, entrySize, chunkCount, chunkCount)
+			box, err2 := safeReadSampleTablePayload(h, r, entrySize, chunkCount, chunkCount)
 			if err2 != nil {
 				return nil, err2
 			}

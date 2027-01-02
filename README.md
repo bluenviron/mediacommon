@@ -13,6 +13,7 @@ Entities shared between [gortsplib](https://github.com/bluenviron/gortsplib), [g
 - [Rewindable reader](https://pkg.go.dev/github.com/bluenviron/mediacommon/v2/pkg/rewindablereader)
 - [Limited reader](https://pkg.go.dev/github.com/bluenviron/mediacommon/v2/pkg/limitedreader)
 - [Seekable buffer](https://pkg.go.dev/github.com/bluenviron/mediacommon/v2/pkg/seekablebuffer)
+- [Buffered read seeker](https://pkg.go.dev/github.com/bluenviron/mediacommon/v2/pkg/bufferedreadseeker)
 
 Go &ge; 1.26 is required.
 

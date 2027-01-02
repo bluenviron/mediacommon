@@ -12,6 +12,7 @@ import (
 	amp4 "github.com/abema/go-mp4"
 	"github.com/stretchr/testify/require"
 
+	"github.com/bluenviron/mediacommon/v2/pkg/bufferedreadseeker"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/flac"
 	"github.com/bluenviron/mediacommon/v2/pkg/codecs/mpeg4audio"
 	"github.com/bluenviron/mediacommon/v2/pkg/formats/mp4/codecs"
@@ -3164,9 +3165,11 @@ func TestPresentationUnmarshalBufferedReads(t *testing.T) {
 	require.NoError(t, err)
 
 	r := &readCounter{ReadSeeker: bytes.NewReader(buf.Bytes())}
+	br := &bufferedreadseeker.ReadSeeker{R: r}
+	require.NoError(t, br.Initialize())
 
 	var p pmp4.Presentation
-	err = p.Unmarshal(r)
+	err = p.Unmarshal(br)
 	require.NoError(t, err)
 	require.Len(t, p.Tracks[0].Samples, sampleCount)
 	require.Less(t, r.reads, 100)
