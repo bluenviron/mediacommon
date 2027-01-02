@@ -6,12 +6,14 @@ import (
 	"io"
 )
 
+const bufSize = 64 * 1024
+
 // ReadSeeker buffers reads and reuses buffered data when seeking within it.
 // Call Initialize before using it.
 type ReadSeeker struct {
 	R io.ReadSeeker
 
-	buf    [64 * 1024]byte
+	buf    [bufSize]byte
 	bufPos int64 // position of buf[0]
 	bufLen int   // valid bytes in buf
 	bufErr error
