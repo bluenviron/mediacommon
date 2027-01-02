@@ -14,6 +14,7 @@ var casesSequenceHeader = []struct {
 	sh     av1.SequenceHeader
 	width  int
 	height int
+	fps    float64
 }{
 	{
 		"chrome webrtc",
@@ -45,6 +46,7 @@ var casesSequenceHeader = []struct {
 		},
 		1920,
 		804,
+		0,
 	},
 	{
 		"chrome webrtc with separate UV delta Q",
@@ -75,6 +77,7 @@ var casesSequenceHeader = []struct {
 		},
 		1920,
 		804,
+		0,
 	},
 	{
 		"chrome webrtc with film grain",
@@ -105,6 +108,7 @@ var casesSequenceHeader = []struct {
 		},
 		1920,
 		804,
+		0,
 	},
 	{
 		"chrome webrtc monochrome with film grain",
@@ -136,6 +140,7 @@ var casesSequenceHeader = []struct {
 		},
 		1920,
 		804,
+		0,
 	},
 	{
 		"av1 sample",
@@ -177,6 +182,7 @@ var casesSequenceHeader = []struct {
 		},
 		1920,
 		818,
+		0,
 	},
 	{
 		"libsvtav1",
@@ -215,6 +221,7 @@ var casesSequenceHeader = []struct {
 		},
 		1920,
 		1080,
+		0,
 	},
 	{
 		"amd hardware av1",
@@ -259,6 +266,7 @@ var casesSequenceHeader = []struct {
 		},
 		1920,
 		1082,
+		60,
 	},
 	{
 		"libaom initial display delay",
@@ -304,6 +312,7 @@ var casesSequenceHeader = []struct {
 		},
 		1280,
 		720,
+		30,
 	},
 }
 
@@ -316,6 +325,45 @@ func TestSequenceHeaderUnmarshal(t *testing.T) {
 			require.Equal(t, ca.sh, sh)
 			require.Equal(t, ca.width, sh.Width())
 			require.Equal(t, ca.height, sh.Height())
+			require.Equal(t, ca.fps, sh.FPS())
+		})
+	}
+}
+
+func TestSequenceHeaderFPS(t *testing.T) {
+	for _, ca := range []struct {
+		name   string
+		timing av1.SequenceHeader_TimingInfo
+		fps    float64
+	}{
+		{
+			name: "fractional frame rate",
+			timing: av1.SequenceHeader_TimingInfo{
+				NumUnitsInDisplayTick:    1001,
+				TimeScale:                60000,
+				EqualPictureInterval:     true,
+				NumTicksPerPictureMinus1: 1,
+			},
+			fps: 30000.0 / 1001,
+		},
+		{
+			name: "unspecified picture interval",
+			timing: av1.SequenceHeader_TimingInfo{
+				NumUnitsInDisplayTick: 1001,
+				TimeScale:             60000,
+			},
+		},
+		{
+			name: "zero display tick",
+			timing: av1.SequenceHeader_TimingInfo{
+				TimeScale:            60000,
+				EqualPictureInterval: true,
+			},
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			sh := av1.SequenceHeader{TimingInfo: &ca.timing}
+			require.Equal(t, ca.fps, sh.FPS())
 		})
 	}
 }
@@ -334,5 +382,6 @@ func FuzzSequenceHeaderUnmarshal(f *testing.F) {
 
 		sh.Width()
 		sh.Height()
+		sh.FPS()
 	})
 }
