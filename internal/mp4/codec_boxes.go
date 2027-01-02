@@ -1293,7 +1293,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 		var channelCount uint16
-		if codec.Config.ChannelConfig == 0 && codec.Config.ChannelCount != 0 { //nolint:staticcheck
+		if codec.Config.ChannelCount != 0 { //nolint:staticcheck
 			channelCount = uint16(codec.Config.ChannelCount) //nolint:staticcheck
 		} else {
 			switch {
@@ -1416,6 +1416,17 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.AC3:
+		if codec.ChannelCount != 0 && codec.SampleRate != 0 { //nolint:staticcheck
+			params, err := ac3.ParamsFromChannelCountAndSampleRate(codec.ChannelCount, codec.SampleRate) //nolint:staticcheck
+			if err != nil {
+				return err
+			}
+
+			codec.Fscod = params.Fscod
+			codec.Acmod = params.Acmod
+			codec.LfeOn = params.LfeOn
+		}
+
 		if codec.Fscod > 2 {
 			return fmt.Errorf("invalid AC-3 fscod: %d", codec.Fscod)
 		}
@@ -1464,6 +1475,19 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.EAC3:
+		if codec.SampleRate != 0 && codec.ChannelCount != 0 { //nolint:staticcheck
+			params, err := eac3.ParamsFromChannelCountAndSampleRate(codec.ChannelCount, codec.SampleRate) //nolint:staticcheck
+			if err != nil {
+				return err
+			}
+
+			codec.Fscod = params.Fscod
+			codec.Acmod = params.Acmod
+			codec.LfeOn = params.LfeOn
+			codec.NumDepSub = params.NumDepSub
+			codec.ChanLoc = params.ChanLoc
+		}
+
 		if codec.Fscod > 2 {
 			return fmt.Errorf("invalid E-AC-3 fscod: %d", codec.Fscod)
 		}

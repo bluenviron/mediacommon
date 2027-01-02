@@ -297,32 +297,34 @@ func TestOpusAudioDescriptorUnmarshal(t *testing.T) {
 func TestOpusAudioDescriptorMarshal(t *testing.T) {
 	for _, ca := range audioDescriptorCases {
 		t.Run(ca.name, func(t *testing.T) {
-			enc, err := ca.desc.Marshal()
+			desc := *ca.desc
+			desc.ChannelMapping = nil //nolint:staticcheck // exercise the full-width mapping
+			enc, err := desc.Marshal()
 			require.NoError(t, err)
 			require.Equal(t, ca.enc, enc)
 		})
 	}
 }
 
-func TestOpusAudioDescriptorMarshalChannelMappingFallback(t *testing.T) {
+func TestOpusAudioDescriptorMarshalChannelMappingPrecedence(t *testing.T) {
 	desc := substructs.OpusAudioDescriptor{
 		ChannelConfigCode:    0x81,
 		ExplicitChannelCount: 1,
 		MappingFamily:        255,
 		StreamCount:          1,
-		ChannelMapping:       []byte{0}, //nolint:staticcheck
+		ChannelMapping2:      []uint16{1},
 	}
 
 	enc, err := desc.Marshal()
 	require.NoError(t, err)
-	require.Equal(t, []byte{0x81, 0x01, 0xFF, 0x00}, enc)
-
-	desc.ChannelMapping2 = []uint16{1}
-	enc, err = desc.Marshal()
-	require.NoError(t, err)
 	require.Equal(t, []byte{0x81, 0x01, 0xFF, 0x40}, enc)
 
-	desc.ChannelMapping2 = []uint16{}
+	desc.ChannelMapping = []byte{0} //nolint:staticcheck
+	enc, err = desc.Marshal()
+	require.NoError(t, err)
+	require.Equal(t, []byte{0x81, 0x01, 0xFF, 0x00}, enc)
+
+	desc.ChannelMapping = []byte{} //nolint:staticcheck
 	_, err = desc.Marshal()
 	require.EqualError(t, err, "invalid Opus channel mapping length: 0, expected 1")
 }

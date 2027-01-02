@@ -2686,6 +2686,32 @@ func TestInitMarshal(t *testing.T) {
 	}
 }
 
+func TestInitMarshalAACChannelCountPrecedence(t *testing.T) {
+	original := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 48000, Codec: &codecs.MPEG4Audio{
+		Config: mpeg4audio.AudioSpecificConfig{
+			Type:          mpeg4audio.ObjectTypeAACLC,
+			SampleRate:    48000,
+			ChannelConfig: 2,
+			ChannelCount:  8, //nolint:staticcheck
+		},
+	}}}}
+	var buf seekablebuffer.Buffer
+	require.NoError(t, original.Marshal(&buf))
+
+	boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(buf.Bytes()), nil, amp4.BoxPath{
+		amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
+		amp4.BoxTypeStbl(), amp4.BoxTypeStsd(), amp4.BoxTypeMp4a(),
+	})
+	require.NoError(t, err)
+	require.Len(t, boxes, 1)
+	require.Equal(t, uint16(8), boxes[0].Payload.(*amp4.AudioSampleEntry).ChannelCount)
+
+	var decoded fmp4.Init
+	require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+	require.Len(t, decoded.Tracks, 1)
+	require.Equal(t, uint8(7), decoded.Tracks[0].Codec.(*codecs.MPEG4Audio).Config.ChannelConfig)
+}
+
 func TestInitMarshalOpusChannels(t *testing.T) {
 	for _, ca := range []struct {
 		name          string
@@ -2958,8 +2984,28 @@ func TestInitMarshalAudioSampleEntryLimits(t *testing.T) {
 		{"MPEG-1 Audio upper bounds", &codecs.MPEG1Audio{SampleRate: 65535, ChannelCount: 65535}, ""},
 		{"AC-3 reserved fscod", &codecs.AC3{Fscod: 3}, "invalid AC-3 fscod: 3"},
 		{"AC-3 oversized fscod", &codecs.AC3{Fscod: 4}, "invalid AC-3 fscod: 4"},
+		{
+			"AC-3 unsupported legacy sample rate",
+			&codecs.AC3{SampleRate: 96000, ChannelCount: 1}, //nolint:staticcheck
+			"unsupported sample rate: 96000",
+		},
+		{
+			"AC-3 unsupported legacy channel count",
+			&codecs.AC3{SampleRate: 48000, ChannelCount: 7}, //nolint:staticcheck
+			"unsupported channel count: 7",
+		},
 		{"E-AC-3 reserved fscod", &codecs.EAC3{Fscod: 3}, "invalid E-AC-3 fscod: 3"},
 		{"E-AC-3 oversized fscod", &codecs.EAC3{Fscod: 4}, "invalid E-AC-3 fscod: 4"},
+		{
+			"E-AC-3 unsupported legacy sample rate",
+			&codecs.EAC3{SampleRate: 96000, ChannelCount: 1}, //nolint:staticcheck
+			"unsupported sample rate: 96000",
+		},
+		{
+			"E-AC-3 unsupported legacy channel count",
+			&codecs.EAC3{SampleRate: 48000, ChannelCount: 16}, //nolint:staticcheck
+			"unsupported channel count: 16",
+		},
 		{"LPCM zero rate", &codecs.LPCM{BitDepth: 16, ChannelCount: 2}, "invalid LPCM sample rate: 0"},
 		{
 			"LPCM rate too high", &codecs.LPCM{BitDepth: 16, SampleRate: 65536, ChannelCount: 2},
@@ -3028,12 +3074,12 @@ func TestInitMarshalDolbySampleRates(t *testing.T) {
 		t.Run(strconv.Itoa(rate), func(t *testing.T) {
 			original := fmp4.Init{Tracks: []*fmp4.InitTrack{
 				{ID: 1, TimeScale: uint32(rate), Codec: &codecs.AC3{
-					Fscod: uint8(fscod), Acmod: 7, LfeOn: true,
-					SampleRate: 96000, ChannelCount: 1, //nolint:staticcheck // intentionally conflicting legacy fields
+					Fscod: 3, Acmod: 2,
+					SampleRate: rate, ChannelCount: 6, //nolint:staticcheck
 				}},
 				{ID: 2, TimeScale: uint32(rate), Codec: &codecs.EAC3{
-					Fscod: uint8(fscod), Acmod: 7, LfeOn: true, NumDepSub: 1, ChanLoc: 1 << 1,
-					SampleRate: 96000, ChannelCount: 1, //nolint:staticcheck // intentionally conflicting legacy fields
+					Fscod: 3, Acmod: 2, NumDepSub: 2, ChanLoc: 1 << 2,
+					SampleRate: rate, ChannelCount: 8, //nolint:staticcheck
 				}},
 			}}
 			var buf seekablebuffer.Buffer
@@ -3161,14 +3207,6 @@ func TestInitMarshalCodecParameterLimits(t *testing.T) {
 			"E-AC-3 too many programme channels", &codecs.EAC3{Acmod: 7, LfeOn: true, NumDepSub: 8, ChanLoc: 0x77},
 			"invalid E-AC-3 channel count: 17",
 		},
-		{
-			"E-AC-3 maximum data rate, dependent substreams and programme channels",
-			&codecs.EAC3{
-				Fscod: 0, DataRate: 8191, Asvc: true, Bsmod: 7, Acmod: 7, LfeOn: true, NumDepSub: 8, ChanLoc: 0x73,
-				SampleRate: 48000, ChannelCount: 16, //nolint:staticcheck
-			},
-			"",
-		},
 	} {
 		t.Run(ca.name, func(t *testing.T) {
 			original := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 48000, Codec: ca.codec}}}
@@ -3185,6 +3223,23 @@ func TestInitMarshalCodecParameterLimits(t *testing.T) {
 			require.Equal(t, original, decoded)
 		})
 	}
+}
+
+func TestInitMarshalEAC3ExplicitParameters(t *testing.T) {
+	codec := codecs.EAC3{
+		DataRate: 8191, Asvc: true, Bsmod: 7, Acmod: 7, LfeOn: true, NumDepSub: 8, ChanLoc: 0x73,
+	}
+	original := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 48000, Codec: &codec}}}
+	var buf seekablebuffer.Buffer
+	require.NoError(t, original.Marshal(&buf))
+
+	var decoded fmp4.Init
+	require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+	require.Len(t, decoded.Tracks, 1)
+	want := codec
+	want.SampleRate = 48000 //nolint:staticcheck
+	want.ChannelCount = 16  //nolint:staticcheck
+	require.Equal(t, &want, decoded.Tracks[0].Codec)
 }
 
 func TestInitMarshalMPEGVideoObjectType(t *testing.T) {

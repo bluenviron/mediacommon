@@ -174,7 +174,7 @@ func (d OpusAudioDescriptor) Marshal() ([]byte, error) {
 	}
 
 	mapping := d.ChannelMapping2
-	if mapping == nil {
+	if d.ChannelMapping != nil {
 		mapping = make([]uint16, len(d.ChannelMapping))
 		for i, v := range d.ChannelMapping {
 			mapping[i] = uint16(v)

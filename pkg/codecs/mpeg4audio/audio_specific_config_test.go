@@ -224,7 +224,7 @@ func TestAudioSpecificConfigMarshalLegacyChannelCount(t *testing.T) {
 	require.Equal(t, []byte{0x11, 0xb8}, enc)
 }
 
-func TestAudioSpecificConfigMarshalChannelConfigPrecedence(t *testing.T) {
+func TestAudioSpecificConfigMarshalChannelCountPrecedence(t *testing.T) {
 	enc, err := mpeg4audio.AudioSpecificConfig{
 		Type:          mpeg4audio.ObjectTypeAACLC,
 		SampleRate:    48000,
@@ -232,7 +232,7 @@ func TestAudioSpecificConfigMarshalChannelConfigPrecedence(t *testing.T) {
 		ChannelCount:  1,
 	}.Marshal()
 	require.NoError(t, err)
-	require.Equal(t, []byte{0x11, 0x90}, enc)
+	require.Equal(t, []byte{0x11, 0x88}, enc)
 }
 
 func TestAudioSpecificConfigMarshalErrors(t *testing.T) {

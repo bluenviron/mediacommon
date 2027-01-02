@@ -513,16 +513,18 @@ func (t Track) marshal() (*astits.PMTElementaryStream, error) {
 	// audio
 
 	case *codecs.Opus:
-		desc := c.Desc
+		var desc *substructs.OpusAudioDescriptor
 
-		if desc == nil && c.ChannelCount != 0 { //nolint:staticcheck
+		if c.ChannelCount != 0 { //nolint:staticcheck
 			desc = &substructs.OpusAudioDescriptor{
 				ChannelConfigCode: uint8(c.ChannelCount), //nolint:staticcheck
 			}
-		}
+		} else {
+			desc = c.Desc
 
-		if desc == nil {
-			return nil, fmt.Errorf("missing Opus audio descriptor")
+			if desc == nil {
+				return nil, fmt.Errorf("missing Opus audio descriptor")
+			}
 		}
 
 		enc, err := desc.Marshal()

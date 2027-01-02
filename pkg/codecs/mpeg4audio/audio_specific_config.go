@@ -261,7 +261,7 @@ func (c AudioSpecificConfig) marshalToBits(buf []byte, pos *int) error {
 		return fmt.Errorf("invalid sample rate: %d", c.SampleRate)
 	}
 
-	if c.ChannelConfig == 0 && c.ChannelCount != 0 {
+	if c.ChannelCount != 0 {
 		switch {
 		case c.ChannelCount >= 1 && c.ChannelCount <= 6:
 			c.ChannelConfig = uint8(c.ChannelCount)
