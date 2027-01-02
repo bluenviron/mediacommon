@@ -235,6 +235,7 @@ var casesInit = []struct {
 					Width:             1920,
 					Height:            1080,
 					Profile:           1,
+					Level:             10,
 					BitDepth:          8,
 					ChromaSubsampling: 1,
 					ColorRange:        false,
@@ -2540,6 +2541,11 @@ func TestInitUnmarshalInvalidCodecParameters(t *testing.T) {
 			"invalid VP9 profile: 4",
 		},
 		{
+			"VP9 level", "vp9", "vp09", "vpcC",
+			func(b amp4.IBox) { b.(*amp4.VpcC).Level = 42 },
+			"invalid VP9 level: 42",
+		},
+		{
 			"VP9 bit depth", "vp9", "vp09", "vpcC",
 			func(b amp4.IBox) { b.(*amp4.VpcC).BitDepth = 0 },
 			"invalid VP9 bit depth: 0",
@@ -2621,6 +2627,28 @@ func TestInitUnmarshalInvalidCodecParameters(t *testing.T) {
 	}
 }
 
+func TestInitUnmarshalVP9Level(t *testing.T) {
+	for _, level := range []uint8{0, 40, 62} {
+		t.Run(strconv.Itoa(int(level)), func(t *testing.T) {
+			data := initWithEditedCodecBox(t, "vp9", "vp09", "vpcC", func(b amp4.IBox) {
+				b.(*amp4.VpcC).Level = level
+			})
+
+			var init fmp4.Init
+			require.NoError(t, init.Unmarshal(bytes.NewReader(data)))
+			require.Len(t, init.Tracks, 1)
+			require.Equal(t, &codecs.VP9{
+				Width:             1920,
+				Height:            1080,
+				Profile:           1,
+				Level:             level,
+				BitDepth:          8,
+				ChromaSubsampling: 1,
+			}, init.Tracks[0].Codec)
+		})
+	}
+}
+
 func TestInitUnmarshalOpusUsesDOpsChannelCount(t *testing.T) {
 	data := initWithEditedCodecBox(t, "opus", "Opus", "dOps", func(b amp4.IBox) {
 		// Leave the sample entry at two channels and the mapping family at zero.
@@ -2682,6 +2710,32 @@ func TestInitMarshal(t *testing.T) {
 			err := ca.dec.Marshal(&buf)
 			require.NoError(t, err)
 			require.Equal(t, ca.enc, buf.Bytes())
+		})
+	}
+}
+
+func TestInitMarshalVP9Level(t *testing.T) {
+	for _, ca := range []struct {
+		name      string
+		level     uint8
+		wantLevel uint8
+	}{
+		{"default", 0, 10},
+		{"explicit", 40, 40},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			codec := &codecs.VP9{Width: 1920, Height: 1080, BitDepth: 8, Level: ca.level}
+			original := fmp4.Init{Tracks: []*fmp4.InitTrack{{ID: 1, TimeScale: 90000, Codec: codec}}}
+			var buf seekablebuffer.Buffer
+			require.NoError(t, original.Marshal(&buf))
+			require.Equal(t, ca.level, codec.Level)
+
+			var decoded fmp4.Init
+			require.NoError(t, decoded.Unmarshal(bytes.NewReader(buf.Bytes())))
+			require.Len(t, decoded.Tracks, 1)
+			want := *codec
+			want.Level = ca.wantLevel
+			require.Equal(t, &want, decoded.Tracks[0].Codec)
 		})
 	}
 }
@@ -3127,6 +3181,7 @@ func TestInitMarshalCodecParameterLimits(t *testing.T) {
 		{"VP9 width too high", &codecs.VP9{Width: 65536, Height: 480, BitDepth: 8}, "invalid VP9 width: 65536"},
 		{"VP9 zero height", &codecs.VP9{Width: 640, BitDepth: 8}, "invalid VP9 height: 0"},
 		{"VP9 profile", &codecs.VP9{Width: 640, Height: 480, BitDepth: 8, Profile: 4}, "invalid VP9 profile: 4"},
+		{"VP9 level", &codecs.VP9{Width: 640, Height: 480, BitDepth: 8, Level: 42}, "invalid VP9 level: 42"},
 		{"VP9 bit depth", &codecs.VP9{Width: 640, Height: 480, BitDepth: 9}, "invalid VP9 bit depth: 9"},
 		{
 			"VP9 chroma subsampling",
@@ -3134,7 +3189,9 @@ func TestInitMarshalCodecParameterLimits(t *testing.T) {
 			"invalid VP9 chroma subsampling: 4",
 		},
 		{
-			"VP9 bounds", &codecs.VP9{Width: 65535, Height: 1, Profile: 3, BitDepth: 12, ChromaSubsampling: 3}, "",
+			"VP9 bounds",
+			&codecs.VP9{Width: 65535, Height: 1, Profile: 3, Level: 62, BitDepth: 12, ChromaSubsampling: 3},
+			"",
 		},
 		{"MJPEG negative width", &codecs.MJPEG{Width: -1, Height: 480}, "invalid M-JPEG width: -1"},
 		{"MJPEG height too high", &codecs.MJPEG{Width: 640, Height: 65536}, "invalid M-JPEG height: 65536"},
