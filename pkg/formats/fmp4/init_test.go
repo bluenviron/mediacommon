@@ -1896,11 +1896,17 @@ func initWithEditedCodecBox(t *testing.T, fixture string, entry, child string, e
 	var data []byte
 	for _, ca := range casesInit {
 		if ca.name == fixture {
-			data = bytes.Clone(ca.enc)
+			data = ca.enc
 			break
 		}
 	}
 	require.NotEmpty(t, data)
+	return initDataWithEditedCodecBox(t, data, entry, child, edit)
+}
+
+func initDataWithEditedCodecBox(t *testing.T, data []byte, entry, child string, edit func(amp4.IBox)) []byte {
+	t.Helper()
+	data = bytes.Clone(data)
 
 	boxes, err := amp4.ExtractBoxWithPayload(bytes.NewReader(data), nil, amp4.BoxPath{
 		amp4.BoxTypeMoov(), amp4.BoxTypeTrak(), amp4.BoxTypeMdia(), amp4.BoxTypeMinf(),
@@ -2623,13 +2629,13 @@ func TestInitUnmarshalInvalidCodecParameters(t *testing.T) {
 func TestInitUnmarshalOpusUsesDOpsChannelCount(t *testing.T) {
 	data := initWithEditedCodecBox(t, "opus", "Opus", "dOps", func(b amp4.IBox) {
 		// Leave the sample entry at two channels and the mapping family at zero.
-		b.(*amp4.DOps).OutputChannelCount = 6
+		b.(*amp4.DOps).OutputChannelCount = 1
 	})
 
 	var init fmp4.Init
 	require.NoError(t, init.Unmarshal(bytes.NewReader(data)))
 	require.Len(t, init.Tracks, 1)
-	require.Equal(t, &codecs.Opus{ChannelCount: 6}, init.Tracks[0].Codec)
+	require.Equal(t, &codecs.Opus{ChannelCount: 1}, init.Tracks[0].Codec)
 }
 
 func TestInitUnmarshalAACRejectsChannelConfigZero(t *testing.T) {
@@ -2687,27 +2693,37 @@ func TestInitMarshal(t *testing.T) {
 
 func TestInitMarshalOpusChannels(t *testing.T) {
 	for _, ca := range []struct {
-		channelCount int
-		family       uint8
-		streamCount  uint8
-		coupledCount uint8
-		mapping      []uint8
+		name          string
+		codec         codecs.Opus
+		codedChannels uint16
 	}{
-		{1, 0, 0, 0, nil},
-		{2, 0, 0, 0, nil},
-		{3, 1, 2, 1, []uint8{0, 2, 1}},
-		{4, 1, 2, 2, []uint8{0, 1, 2, 3}},
-		{5, 1, 3, 2, []uint8{0, 4, 1, 2, 3}},
-		{6, 1, 4, 2, []uint8{0, 4, 1, 2, 3, 5}},
-		{7, 1, 4, 3, []uint8{0, 4, 1, 2, 3, 5, 6}},
-		{8, 1, 5, 3, []uint8{0, 6, 1, 2, 3, 4, 5, 7}},
+		{"mono", codecs.Opus{ChannelCount: 1}, 1},
+		{"stereo", codecs.Opus{ChannelCount: 2}, 2},
+		{
+			"surround", codecs.Opus{
+				ChannelCount: 8, ChannelMappingFamily: 1, StreamCount: 5, CoupledCount: 3,
+				ChannelMapping: []uint8{0, 6, 1, 2, 3, 4, 5, 7},
+			}, 8,
+		},
+		{
+			"surround with silent outputs", codecs.Opus{
+				ChannelCount: 6, ChannelMappingFamily: 1, StreamCount: 2, CoupledCount: 2,
+				ChannelMapping: []uint8{0, 255, 1, 2, 3, 255},
+			}, 4,
+		},
+		{
+			"discrete channels", codecs.Opus{
+				ChannelCount: 255, ChannelMappingFamily: 255, StreamCount: 255,
+				ChannelMapping: make([]uint8, 255),
+			}, 255,
+		},
 	} {
-		t.Run(strconv.Itoa(ca.channelCount), func(t *testing.T) {
+		t.Run(ca.name, func(t *testing.T) {
 			init := fmp4.Init{
 				Tracks: []*fmp4.InitTrack{{
 					ID:        1,
 					TimeScale: 48000,
-					Codec:     &codecs.Opus{ChannelCount: ca.channelCount},
+					Codec:     &ca.codec,
 				}},
 			}
 
@@ -2725,21 +2741,85 @@ func TestInitMarshalOpusChannels(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, boxes, 2)
 
-			require.Equal(t, uint16(ca.channelCount), boxes[0].Payload.(*amp4.AudioSampleEntry).ChannelCount)
+			require.Equal(t, ca.codedChannels, boxes[0].Payload.(*amp4.AudioSampleEntry).ChannelCount)
 			require.Equal(t, &amp4.DOps{
-				OutputChannelCount:   uint8(ca.channelCount),
+				OutputChannelCount:   uint8(ca.codec.ChannelCount),
 				PreSkip:              312,
 				InputSampleRate:      48000,
-				ChannelMappingFamily: ca.family,
-				StreamCount:          ca.streamCount,
-				CoupledCount:         ca.coupledCount,
-				ChannelMapping:       ca.mapping,
+				ChannelMappingFamily: ca.codec.ChannelMappingFamily,
+				StreamCount:          ca.codec.StreamCount,
+				CoupledCount:         ca.codec.CoupledCount,
+				ChannelMapping:       ca.codec.ChannelMapping,
 			}, boxes[1].Payload)
 
 			var dec fmp4.Init
 			err = dec.Unmarshal(bytes.NewReader(buf.Bytes()))
 			require.NoError(t, err)
 			require.Equal(t, init, dec)
+		})
+	}
+}
+
+func TestInitInvalidOpusMapping(t *testing.T) {
+	original := fmp4.Init{Tracks: []*fmp4.InitTrack{{
+		ID:        1,
+		TimeScale: 48000,
+		Codec: &codecs.Opus{
+			ChannelCount: 4, ChannelMappingFamily: 1, StreamCount: 2, CoupledCount: 2,
+			ChannelMapping: []uint8{0, 1, 2, 3},
+		},
+	}}}
+	var buf seekablebuffer.Buffer
+	require.NoError(t, original.Marshal(&buf))
+
+	for _, ca := range []struct {
+		name    string
+		edit    func(*amp4.DOps)
+		wantErr string
+	}{
+		{
+			"matrix mapping", func(box *amp4.DOps) { box.ChannelMappingFamily = 3 },
+			"unsupported Opus channel mapping family: 3",
+		},
+		{
+			"unassigned family", func(box *amp4.DOps) { box.ChannelMappingFamily = 4 },
+			"unsupported Opus channel mapping family: 4",
+		},
+		{
+			"zero streams", func(box *amp4.DOps) { box.StreamCount = 0 },
+			"invalid Opus stream count: 0",
+		},
+		{
+			"too many coupled streams", func(box *amp4.DOps) { box.CoupledCount = 3 },
+			"invalid Opus coupled count: 3",
+		},
+		{
+			"decoded channel count overflow", func(box *amp4.DOps) { box.StreamCount = 255 },
+			"invalid Opus decoded channel count: 257",
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			var dops *amp4.DOps
+			data := initDataWithEditedCodecBox(t, buf.Bytes(), "Opus", "dOps", func(b amp4.IBox) {
+				dops = b.(*amp4.DOps)
+				ca.edit(dops)
+			})
+			var decoded fmp4.Init
+			require.EqualError(t, decoded.Unmarshal(bytes.NewReader(data)), ca.wantErr)
+
+			invalid := fmp4.Init{Tracks: []*fmp4.InitTrack{{
+				ID:        1,
+				TimeScale: 48000,
+				Codec: &codecs.Opus{
+					ChannelCount:         int(dops.OutputChannelCount),
+					ChannelMappingFamily: dops.ChannelMappingFamily,
+					StreamCount:          dops.StreamCount,
+					CoupledCount:         dops.CoupledCount,
+					ChannelMapping:       dops.ChannelMapping,
+				},
+			}}}
+			var out seekablebuffer.Buffer
+			require.EqualError(t, invalid.Marshal(&out), ca.wantErr)
 		})
 	}
 }
@@ -2847,6 +2927,14 @@ func TestInitMarshalAudioSampleEntryLimits(t *testing.T) {
 		{"Opus zero channels", &codecs.Opus{}, "invalid Opus output channel count: 0"},
 		{"Opus too many channels", &codecs.Opus{ChannelCount: 9}, "invalid Opus output channel count: 9"},
 		{"Opus channel count overflow", &codecs.Opus{ChannelCount: 256}, "invalid Opus output channel count: 256"},
+		{
+			"Opus family 1 too many channels", &codecs.Opus{ChannelCount: 9, ChannelMappingFamily: 1},
+			"invalid Opus output channel count: 9",
+		},
+		{
+			"Opus wrong mapping length", &codecs.Opus{ChannelCount: 3, ChannelMappingFamily: 1, StreamCount: 2},
+			"invalid Opus channel mapping length: 0",
+		},
 		{
 			"AAC zero channel configuration",
 			&codecs.MPEG4Audio{Config: mpeg4audio.AudioSpecificConfig{
