@@ -16,7 +16,6 @@ func TestParamsFromChannelCount(t *testing.T) {
 		coupledCount uint8
 		mapping      []uint8
 	}{
-		{0, 0, 0, nil},
 		{1, 0, 0, nil},
 		{2, 0, 0, nil},
 		{3, 2, 1, []uint8{0, 2, 1}},
@@ -25,10 +24,10 @@ func TestParamsFromChannelCount(t *testing.T) {
 		{6, 4, 2, []uint8{0, 4, 1, 2, 3, 5}},
 		{7, 4, 3, []uint8{0, 4, 1, 2, 3, 5, 6}},
 		{8, 5, 3, []uint8{0, 6, 1, 2, 3, 4, 5, 7}},
-		{9, 0, 0, nil},
 	} {
 		t.Run(strconv.Itoa(ca.channelCount), func(t *testing.T) {
-			got := opus.ParamsFromChannelCount(ca.channelCount)
+			got, err := opus.ParamsFromChannelCount(ca.channelCount)
+			require.NoError(t, err)
 			want := opus.ParamsFromChannelCountRes{
 				StreamCount:    ca.streamCount,
 				CoupledCount:   ca.coupledCount,
@@ -41,8 +40,19 @@ func TestParamsFromChannelCount(t *testing.T) {
 
 			if ca.mapping != nil {
 				got.ChannelMapping[0] = 255
-				require.Equal(t, want, opus.ParamsFromChannelCount(ca.channelCount))
+				got, err = opus.ParamsFromChannelCount(ca.channelCount)
+				require.NoError(t, err)
+				require.Equal(t, want, got)
 			}
+		})
+	}
+}
+
+func TestParamsFromChannelCountErrors(t *testing.T) {
+	for _, count := range []int{0, 9} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			_, err := opus.ParamsFromChannelCount(count)
+			require.EqualError(t, err, "invalid channel count: "+strconv.Itoa(count))
 		})
 	}
 }
