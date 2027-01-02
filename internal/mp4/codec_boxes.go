@@ -35,24 +35,6 @@ func mpegVideoObjectType(config []byte) uint8 {
 	return ObjectTypeIndicationVisualISO1318part2Main
 }
 
-type opusChannelMapping struct {
-	streamCount  uint8
-	coupledCount uint8
-	mapping      []uint8
-}
-
-// channel mappings of family 1, by channel count.
-// Mono and stereo use family 0, which has no mapping.
-// Specification: RFC7845, section 5.1.1.2
-var opusChannelMappings = map[int]opusChannelMapping{
-	3: {2, 1, []uint8{0, 2, 1}},
-	4: {2, 2, []uint8{0, 1, 2, 3}},
-	5: {3, 2, []uint8{0, 4, 1, 2, 3}},
-	6: {4, 2, []uint8{0, 4, 1, 2, 3, 5}},
-	7: {4, 3, []uint8{0, 4, 1, 2, 3, 5, 6}},
-	8: {5, 3, []uint8{0, 6, 1, 2, 3, 4, 5, 7}},
-}
-
 func boolToUint8(v bool) uint8 {
 	if v {
 		return 1
@@ -436,12 +418,44 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 		}
 		dops := box.(*amp4.DOps)
 
-		if dops.OutputChannelCount < 1 || dops.OutputChannelCount > 8 {
-			return nil, fmt.Errorf("invalid Opus output channel count: %d", dops.OutputChannelCount)
+		if dops.OutputChannelCount == 0 {
+			return nil, fmt.Errorf("invalid Opus output channel count: 0")
+		}
+
+		switch dops.ChannelMappingFamily {
+		case 0:
+			if dops.OutputChannelCount > 2 {
+				return nil, fmt.Errorf("invalid Opus output channel count: %d", dops.OutputChannelCount)
+			}
+
+		case 1, 255:
+			if dops.ChannelMappingFamily == 1 && dops.OutputChannelCount > 8 {
+				return nil, fmt.Errorf("invalid Opus output channel count: %d", dops.OutputChannelCount)
+			}
+
+			if dops.StreamCount == 0 {
+				return nil, fmt.Errorf("invalid Opus stream count: 0")
+			}
+
+			if dops.CoupledCount > dops.StreamCount {
+				return nil, fmt.Errorf("invalid Opus coupled count: %d", dops.CoupledCount)
+			}
+
+			decodedChannels := int(dops.StreamCount) + int(dops.CoupledCount)
+			if decodedChannels > 255 {
+				return nil, fmt.Errorf("invalid Opus decoded channel count: %d", decodedChannels)
+			}
+
+		default:
+			return nil, fmt.Errorf("unsupported Opus channel mapping family: %d", dops.ChannelMappingFamily)
 		}
 
 		r.Codec = &codecs.Opus{
-			ChannelCount: int(dops.OutputChannelCount),
+			ChannelCount:         int(dops.OutputChannelCount),
+			ChannelMappingFamily: dops.ChannelMappingFamily,
+			StreamCount:          dops.StreamCount,
+			CoupledCount:         dops.CoupledCount,
+			ChannelMapping:       dops.ChannelMapping,
 		}
 
 		r.state = waitingAdditional
@@ -1188,21 +1202,54 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 		}
 
 	case *codecs.Opus:
-		if codec.ChannelCount < 1 || codec.ChannelCount > 8 {
+		if codec.ChannelCount < 1 || codec.ChannelCount > 255 {
 			return fmt.Errorf("invalid Opus output channel count: %d", codec.ChannelCount)
 		}
 
-		dops := &amp4.DOps{ // <dOps/>
-			OutputChannelCount: uint8(codec.ChannelCount),
-			PreSkip:            312,
-			InputSampleRate:    48000,
+		var channelCount uint16
+
+		switch codec.ChannelMappingFamily {
+		case 0:
+			if codec.ChannelCount > 2 {
+				return fmt.Errorf("invalid Opus output channel count: %d", codec.ChannelCount)
+			}
+
+			channelCount = uint16(codec.ChannelCount)
+
+		case 1, 255:
+			if codec.ChannelMappingFamily == 1 && codec.ChannelCount > 8 {
+				return fmt.Errorf("invalid Opus output channel count: %d", codec.ChannelCount)
+			}
+
+			if codec.StreamCount == 0 {
+				return fmt.Errorf("invalid Opus stream count: 0")
+			}
+
+			if codec.CoupledCount > codec.StreamCount {
+				return fmt.Errorf("invalid Opus coupled count: %d", codec.CoupledCount)
+			}
+
+			channelCount = uint16(codec.StreamCount) + uint16(codec.CoupledCount)
+			if channelCount > 255 {
+				return fmt.Errorf("invalid Opus decoded channel count: %d", channelCount)
+			}
+
+			if len(codec.ChannelMapping) != codec.ChannelCount {
+				return fmt.Errorf("invalid Opus channel mapping length: %d", len(codec.ChannelMapping))
+			}
+
+		default:
+			return fmt.Errorf("unsupported Opus channel mapping family: %d", codec.ChannelMappingFamily)
 		}
 
-		if m, ok := opusChannelMappings[codec.ChannelCount]; ok {
-			dops.ChannelMappingFamily = 1
-			dops.StreamCount = m.streamCount
-			dops.CoupledCount = m.coupledCount
-			dops.ChannelMapping = m.mapping
+		dops := &amp4.DOps{ // <dOps/>
+			OutputChannelCount:   uint8(codec.ChannelCount),
+			PreSkip:              312,
+			InputSampleRate:      48000,
+			ChannelMappingFamily: codec.ChannelMappingFamily,
+			StreamCount:          codec.StreamCount,
+			CoupledCount:         codec.CoupledCount,
+			ChannelMapping:       codec.ChannelMapping,
 		}
 
 		_, err := w.WriteBoxStart(&amp4.AudioSampleEntry{ // <Opus>
@@ -1212,7 +1259,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 				},
 				DataReferenceIndex: 1,
 			},
-			ChannelCount: uint16(dops.OutputChannelCount),
+			ChannelCount: channelCount,
 			SampleSize:   16,
 			SampleRate:   48000 * 65536,
 		})
