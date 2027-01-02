@@ -1478,6 +1478,13 @@ func restoreGetPayloads(p *pmp4.Presentation, getPayloads []func() ([]byte, erro
 	}
 }
 
+func TestPresentationUnmarshalMagicBytes(t *testing.T) {
+	var p pmp4.Presentation
+	require.EqualError(t, p.Unmarshal(bytes.NewReader([]byte("ABCDEFGHI"))),
+		"invalid magic bytes: [69 70 71 72]")
+	require.ErrorIs(t, p.Unmarshal(bytes.NewReader([]byte("\x00\x00\x00\x10fty"))), io.ErrUnexpectedEOF)
+}
+
 func TestPresentationUnmarshal(t *testing.T) {
 	for _, ca := range casesPresentation {
 		t.Run(ca.name, func(t *testing.T) {
