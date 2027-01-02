@@ -446,6 +446,39 @@ func TestWriterCodecParameterLimits(t *testing.T) {
 	}
 }
 
+func TestWriterOpusDescriptor(t *testing.T) {
+	for _, ca := range []struct {
+		name      string
+		codec     *codecs.Opus
+		wantCount uint8
+	}{
+		{"descriptor only", &codecs.Opus{Desc: &substructs.OpusAudioDescriptor{ChannelConfigCode: 1}}, 1},
+		{"legacy count only", &codecs.Opus{ChannelCount: 2}, 2}, //nolint:staticcheck
+		{
+			"legacy count overrides descriptor",
+			&codecs.Opus{
+				Desc:         &substructs.OpusAudioDescriptor{ChannelConfigCode: 1},
+				ChannelCount: 2, //nolint:staticcheck
+			},
+			2,
+		},
+	} {
+		t.Run(ca.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			w := &mpegts.Writer{W: &buf, Tracks: []*mpegts.Track{{Codec: ca.codec}}}
+			require.NoError(t, w.Initialize())
+			_, err := w.WriteTables()
+			require.NoError(t, err)
+
+			r := &mpegts.Reader{R: &buf}
+			require.NoError(t, r.Initialize())
+			require.Len(t, r.Tracks(), 1)
+			got := r.Tracks()[0].Codec.(*codecs.Opus)
+			require.Equal(t, &substructs.OpusAudioDescriptor{ChannelConfigCode: ca.wantCount}, got.Desc)
+		})
+	}
+}
+
 func TestWriterWriteTables(t *testing.T) {
 	t.Run("single video track", func(t *testing.T) {
 		var buf bytes.Buffer
