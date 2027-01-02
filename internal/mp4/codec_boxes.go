@@ -424,26 +424,14 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 
 		switch dops.ChannelMappingFamily {
 		case 0:
-			if dops.OutputChannelCount > 2 {
-				return nil, fmt.Errorf("invalid Opus output channel count: %d", dops.OutputChannelCount)
-			}
 
 		case 1, 255:
-			if dops.ChannelMappingFamily == 1 && dops.OutputChannelCount > 8 {
-				return nil, fmt.Errorf("invalid Opus output channel count: %d", dops.OutputChannelCount)
-			}
-
 			if dops.StreamCount == 0 {
 				return nil, fmt.Errorf("invalid Opus stream count: 0")
 			}
 
 			if dops.CoupledCount > dops.StreamCount {
 				return nil, fmt.Errorf("invalid Opus coupled count: %d", dops.CoupledCount)
-			}
-
-			decodedChannels := int(dops.StreamCount) + int(dops.CoupledCount)
-			if decodedChannels > 255 {
-				return nil, fmt.Errorf("invalid Opus decoded channel count: %d", decodedChannels)
 			}
 
 		default:
@@ -1210,17 +1198,9 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 
 		switch codec.ChannelMappingFamily {
 		case 0:
-			if codec.ChannelCount > 2 {
-				return fmt.Errorf("invalid Opus output channel count: %d", codec.ChannelCount)
-			}
-
 			channelCount = uint16(codec.ChannelCount)
 
 		case 1, 255:
-			if codec.ChannelMappingFamily == 1 && codec.ChannelCount > 8 {
-				return fmt.Errorf("invalid Opus output channel count: %d", codec.ChannelCount)
-			}
-
 			if codec.StreamCount == 0 {
 				return fmt.Errorf("invalid Opus stream count: 0")
 			}
@@ -1230,9 +1210,6 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 			}
 
 			channelCount = uint16(codec.StreamCount) + uint16(codec.CoupledCount)
-			if channelCount > 255 {
-				return fmt.Errorf("invalid Opus decoded channel count: %d", channelCount)
-			}
 
 			if len(codec.ChannelMapping) != codec.ChannelCount {
 				return fmt.Errorf("invalid Opus channel mapping length: %d", len(codec.ChannelMapping))
