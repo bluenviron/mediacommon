@@ -42,6 +42,16 @@ func boolToUint8(v bool) uint8 {
 	return 0
 }
 
+func validVP9Level(level uint8) bool {
+	// https://www.webmproject.org/vp9/mp4/
+	switch level {
+	case 0, 10, 11, 20, 21, 30, 31, 40, 41, 50, 51, 52, 60, 61, 62:
+		return true
+	default:
+		return false
+	}
+}
+
 func av1FindSequenceHeader(buf []byte) ([]byte, error) {
 	var tu av1.Bitstream
 	err := tu.Unmarshal(buf)
@@ -271,7 +281,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			return nil, fmt.Errorf("invalid VP9 profile: %d", vpcc.Profile)
 		}
 
-		if vpcc.Level != 10 {
+		if !validVP9Level(vpcc.Level) {
 			return nil, fmt.Errorf("invalid VP9 level: %d", vpcc.Level)
 		}
 
@@ -289,6 +299,7 @@ func (r *CodecBoxesReader) Read(h *amp4.ReadHandle) (any, error) {
 			Width:             r.width,
 			Height:            r.height,
 			Profile:           vpcc.Profile,
+			Level:             vpcc.Level,
 			BitDepth:          vpcc.BitDepth,
 			ChromaSubsampling: vpcc.ChromaSubsampling,
 			ColorRange:        vpcc.VideoFullRangeFlag != 0,
@@ -848,6 +859,16 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 			return fmt.Errorf("invalid VP9 profile: %d", codec.Profile)
 		}
 
+		level := codec.Level
+		if !validVP9Level(level) {
+			return fmt.Errorf("invalid VP9 level: %d", level)
+		}
+
+		// TODO: remove in next major version
+		if level == 0 {
+			level = 10
+		}
+
 		switch codec.BitDepth {
 		case 8, 10, 12:
 		default:
@@ -882,7 +903,7 @@ func WriteCodecBoxes(w *Writer, codec codecs.Codec, trackID int, info *CodecInfo
 				Version: 1,
 			},
 			Profile:            codec.Profile,
-			Level:              10, // level 1
+			Level:              level,
 			BitDepth:           codec.BitDepth,
 			ChromaSubsampling:  codec.ChromaSubsampling,
 			VideoFullRangeFlag: boolToUint8(codec.ColorRange),
