@@ -124,8 +124,7 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 	type readState int
 
 	const (
-		waitingFtyp readState = iota
-		waitingMoov
+		waitingMoov readState = iota
 		waitingMvhd
 		waitingTrak
 		waitingEdts
@@ -159,6 +158,19 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 		return err
 	}
 
+	if _, err = r.Seek(4, io.SeekStart); err != nil {
+		return err
+	}
+
+	var magicBytes [4]byte
+	if _, err = io.ReadFull(r, magicBytes[:]); err != nil {
+		return err
+	}
+
+	if string(magicBytes[:]) != "ftyp" {
+		return fmt.Errorf("invalid magic bytes: %v", magicBytes)
+	}
+
 	_, err = amp4.ReadBoxStructure(r, func(h *amp4.ReadHandle) (any, error) {
 		if state == readingCodec {
 			ret, err2 := codecBoxesReader.Read(h)
@@ -180,11 +192,9 @@ func (p *Presentation) Unmarshal(r io.ReadSeeker) error {
 
 		switch h.BoxInfo.Type.String() {
 		case "ftyp":
-			if state != waitingFtyp {
+			if h.BoxInfo.Offset != 0 {
 				return nil, fmt.Errorf("unexpected box '%v'", h.BoxInfo.Type)
 			}
-
-			state = waitingMoov
 
 		case "moov":
 			if state != waitingMoov {
