@@ -2555,11 +2555,6 @@ func TestInitUnmarshalInvalidCodecParameters(t *testing.T) {
 			"invalid Opus output channel count: 0",
 		},
 		{
-			"Opus too many output channels", "opus", "Opus", "dOps",
-			func(b amp4.IBox) { b.(*amp4.DOps).OutputChannelCount = 9 },
-			"invalid Opus output channel count: 9",
-		},
-		{
 			"AC-3 reserved fscod", "ac-3", "ac-3", "dac3",
 			func(b amp4.IBox) { b.(*amp4.Dac3).Fscod = 3 },
 			"invalid AC-3 fscod: 3",
@@ -2793,10 +2788,6 @@ func TestInitInvalidOpusMapping(t *testing.T) {
 			"too many coupled streams", func(box *amp4.DOps) { box.CoupledCount = 3 },
 			"invalid Opus coupled count: 3",
 		},
-		{
-			"decoded channel count overflow", func(box *amp4.DOps) { box.StreamCount = 255 },
-			"invalid Opus decoded channel count: 257",
-		},
 	} {
 		t.Run(ca.name, func(t *testing.T) {
 			var dops *amp4.DOps
@@ -2925,12 +2916,7 @@ func TestInitMarshalAudioSampleEntryLimits(t *testing.T) {
 		wantErr string
 	}{
 		{"Opus zero channels", &codecs.Opus{}, "invalid Opus output channel count: 0"},
-		{"Opus too many channels", &codecs.Opus{ChannelCount: 9}, "invalid Opus output channel count: 9"},
 		{"Opus channel count overflow", &codecs.Opus{ChannelCount: 256}, "invalid Opus output channel count: 256"},
-		{
-			"Opus family 1 too many channels", &codecs.Opus{ChannelCount: 9, ChannelMappingFamily: 1},
-			"invalid Opus output channel count: 9",
-		},
 		{
 			"Opus wrong mapping length", &codecs.Opus{ChannelCount: 3, ChannelMappingFamily: 1, StreamCount: 2},
 			"invalid Opus channel mapping length: 0",

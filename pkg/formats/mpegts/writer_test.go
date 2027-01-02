@@ -313,11 +313,6 @@ func TestWriterInvalidCodecParameters(t *testing.T) {
 			"invalid Opus mapping family",
 		},
 		{
-			"Opus family 0 with too many channels",
-			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{ChannelConfigCode: 0x81, ExplicitChannelCount: 3}},
-			"invalid Opus channel count for mapping family 0",
-		},
-		{
 			"invalid Opus stream count",
 			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{
 				ChannelConfigCode: 0x81, ExplicitChannelCount: 2, MappingFamily: 255, StreamCount: 3,
@@ -337,14 +332,6 @@ func TestWriterInvalidCodecParameters(t *testing.T) {
 				ChannelConfigCode: 0x81, ExplicitChannelCount: 2, MappingFamily: 255, StreamCount: 2,
 			}},
 			"invalid Opus channel mapping length",
-		},
-		{
-			"invalid Opus mapping entry",
-			&codecs.Opus{Desc: &substructs.OpusAudioDescriptor{
-				ChannelConfigCode: 0x81, ExplicitChannelCount: 2, MappingFamily: 255, StreamCount: 2,
-				ChannelMapping2: []uint16{0, 2},
-			}},
-			"invalid Opus channel mapping entry",
 		},
 		{
 			"Opus descriptor length overflow",

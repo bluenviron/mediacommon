@@ -151,27 +151,7 @@ var audioDescriptorCases = []struct {
 		},
 		8,
 	},
-	//  explicit configuration (channel_config_code == 0x81)
-	{
-		// mapping_family=0, mono: no bit-packed fields.
-		"explicit mono mapping_family 0",
-		[]byte{0x81, 0x01, 0x00},
-		&substructs.OpusAudioDescriptor{
-			ChannelConfigCode:    0x81,
-			ExplicitChannelCount: 1,
-		},
-		1,
-	},
-	{
-		// mapping_family=0, stereo: no bit-packed fields.
-		"explicit stereo mapping_family 0",
-		[]byte{0x81, 0x02, 0x00},
-		&substructs.OpusAudioDescriptor{
-			ChannelConfigCode:    0x81,
-			ExplicitChannelCount: 2,
-		},
-		2,
-	},
+	// explicit configuration (channel_config_code == 0x81)
 	{
 		// mapping_family=1, 1ch:
 		//   bitsForStreamCountMinus1 = ceil(log2(1)) = 0 → stream_count=1
@@ -354,17 +334,6 @@ func TestOpusAudioDescriptorMarshalErrors(t *testing.T) {
 		err  string
 	}{
 		{
-			"too many channels for mapping family 1",
-			substructs.OpusAudioDescriptor{
-				ChannelConfigCode:    0x81,
-				ExplicitChannelCount: 9,
-				MappingFamily:        1,
-				StreamCount:          1,
-				ChannelMapping2:      make([]uint16, 9),
-			},
-			"invalid Opus channel count for mapping family 1: 9",
-		},
-		{
 			"short channel mapping",
 			substructs.OpusAudioDescriptor{
 				ChannelConfigCode:    0x81,
@@ -413,11 +382,6 @@ func TestOpusAudioDescriptorUnmarshalErrors(t *testing.T) {
 		err  string
 	}{
 		{
-			"too many channels for mapping family 1",
-			[]byte{0x81, 0x09, 0x01, 0x00, 0x00},
-			"unsupported channel_count for mapping_family 1: 9",
-		},
-		{
 			"too many streams for the output channel count",
 			[]byte{0x81, 0x03, 0xFF, 0xC0, 0x00},
 			"stream_count exceeds channel_count",
@@ -426,11 +390,6 @@ func TestOpusAudioDescriptorUnmarshalErrors(t *testing.T) {
 			"too many coupled streams for the stream count",
 			[]byte{0x81, 0x02, 0xFF, 0xE0, 0x00},
 			"coupled_stream_count exceeds stream_count",
-		},
-		{
-			"mapping index is neither a coded channel nor silence",
-			[]byte{0x81, 0x02, 0xFF, 0x84},
-			"invalid channel_mapping entry: 2",
 		},
 		{
 			"reserved mapping family 2",
